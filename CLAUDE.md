@@ -44,6 +44,12 @@ Regras do projeto:
   `montar()` gera uma skin no mesmo formato da Cyberpunk. Secundária e realce viram chaves da paleta em
   `cores_extras`. O fundo do chat ganha um véu da cor de fundo (`opacity` = 1 - força). O Tk não mostra JPG, então
   a prévia só desenha imagem PNG. A tela de login só aceita JPG porque as entradas se chamam `bkgN.jpg`.
+- **NERV / expansão do editor (13/11/2026):** `painel` e `forca_painel` geram um frame para
+  `panelStyleFrame.xml`; são opcionais e skins antigas mantêm o comportamento. O editor tem rolagem para as opções.
+  `montar` salva caminhos de imagem relativos a `skins/`; `carregar` resolve ao abrir e migra caminhos absolutos
+  antigos procurando o nome da imagem na pasta da skin. O preset NERV abre a skin completa, incluindo as imagens.
+  `test_skins.py` cobre a mudança de PC e a aplicação numa cópia do resource.zip. A textura dos painéis ainda precisa
+  de verificação visual dentro do Firecast. Login gerado por IA, chat/painéis pelo `gerar_nerv.py`.
 - O texto dos botões usa a mesma cor do texto geral (a troca é por valor), então o destaque tem de ser escuro o
   bastante para texto claro. Por isso, na Cyberpunk, o destaque é o vermelho, e o amarelo fica nos detalhes.
 - O Firecast trava o `resource.zip` enquanto roda, e o tema só é lido na abertura. **Não existe troca de cores ao vivo nem por mesa.**
@@ -87,3 +93,9 @@ conferida pelo Whisper em `trailer3/.venv-voz` e refeita se sair errada), trilha
 e montagem em Python (`fazer_trailer.py`). As vozes do Windows foram descartadas porque o dono achou ruins.
 Detalhes e comandos em `trailer3/README.md`.
 Assets da Poly Haven (CC0) ficam em `trailer3/assets/polyhaven/` e não fazem parte do plugin.
+
+- **Repetição do fundo NERV:** `gerar_nerv.py` gera uma malha de 224x192 px e confere as emendas por comparação
+  de quatro peças com um desenho contínuo. Logos e textos ficam em `marca.png`, um PNG RGBA separado.
+  O editor aceita `marca` opcional (PNG, exige `chat`), salva o arquivo com caminho portátil e gera uma segunda
+  tag `image` em modo `center`, acima da textura e abaixo do véu. A força do chat controla ambas as camadas.
+  Em força 100%, o frame não inclui o retângulo de cobertura; nos outros valores usa a cor literal da skin.

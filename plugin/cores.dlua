@@ -16,6 +16,7 @@ local PRESETS = {
 	{"Âmbar", "#F5A623", "#1E1A14", "#F5EFE6"},
 	-- o quinto campo e uma skin da pasta skins/ do ajudante (cores extras e imagens); o sexto, a fonte que combina
 	{"Cyberpunk", "#C5003C", "#000000", "#B8F6ED", "cyberpunk", "Bahnschrift"},
+	{"NERV", "#B51B28", "#09090B", "#DDD8CB", "nerv", "Bahnschrift"},
 }
 
 -- fontes que vem com o Windows; Roboto e a do tema
@@ -25,7 +26,7 @@ local TAMANHO_PADRAO = 14
 local cfg = NDB.load("cores.xml")
 
 local function construir()
-	local frm, fundo = UI.janela("frmFCPlusCores", "Cores e fonte do Firecast", 360, 440)
+	local frm, fundo = UI.janela("frmFCPlusCores", "Cores e fonte do Firecast", 360, 480)
 
 	local campos = {}
 	for _, item in ipairs({{"destaque", "Destaque"}, {"fundo", "Fundo"}, {"texto", "Texto"}}) do
@@ -65,11 +66,11 @@ local function construir()
 	local status = novo("label", fundo, {align = "bottom", height = 22, fontColor = "#BBBBBB", fontSize = 11})
 	local skin = cfg.skin  -- skin do ultimo preset escolhido; nil = so as cores da janela
 	local function avisarSkin()
-		status.text = skin and "Cyberpunk: também põe imagens no chat e na tela de login." or ""
+		status.text = skin and "Preset com imagens: veja e edite no Editor de Skins." or ""
 	end
 	avisarSkin()
 
-	local linhaPresets = novo("flowLayout", fundo, {align = "top", height = 64, margins = {top = 10}})
+	local linhaPresets = novo("flowLayout", fundo, {align = "top", height = 96, margins = {top = 10}})
 	for _, p in ipairs(PRESETS) do
 		local b = novo("button", linhaPresets, {width = p[5] and 90 or 62, height = 28, text = p[1], margins = {right = 4, bottom = 4}})
 		b:addEventListener("onClick", function()

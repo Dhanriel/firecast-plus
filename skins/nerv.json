@@ -1,0 +1,53 @@
+{
+ "nome": "NERV",
+ "base": {
+  "destaque": "#B51B28",
+  "fundo": "#09090B",
+  "texto": "#DDD8CB"
+ },
+ "cores": {
+  "alt1_card_color": "#7F131C",
+  "alt2_card_color": "#B51B28",
+  "alt3_card_color": "#506652",
+  "alt4_card_color": "#805300",
+  "preponent_color_background_regular_text_contrasted": "#5E7861",
+  "online_state_color": "#91B995",
+  "color18": "#B51B28",
+  "color23": "#B51B28",
+  "yellow_warning_color": "#FFA600",
+  "premium_gold_color": "#FFA600",
+  "emoji_face_color": "#FFA600"
+ },
+ "fonte": "Bahnschrift",
+ "tamanho_chat": 14,
+ "arquivos": {
+  "themes/flat/frames/disconnectedForm/backgrounds/bkg1.jpg": "nerv/login.jpg",
+  "themes/flat/frames/disconnectedForm/backgrounds/bkg2.jpg": "nerv/login.jpg",
+  "themes/flat/frames/disconnectedForm/backgrounds/bkg3.jpg": "nerv/login.jpg",
+  "themes/flat/frames/disconnectedForm/backgrounds/bkg4.jpg": "nerv/login.jpg",
+  "themes/flat/frames/chat/fcplus_marca.png": "nerv/marca.png",
+  "themes/flat/frames/chat/fcplus_chat.png": "nerv/chat.png",
+  "themes/flat/frames/chat/logRichEdit.xml": "nerv/logRichEdit.xml",
+  "precompiled/themes/flat/frames/chat/logRichEdit.xml": null,
+  "themes/flat/frames/panelStyle/fcplus_painel.png": "nerv/painel.png",
+  "themes/flat/frames/panelStyle/panelStyleFrame.xml": "nerv/painel.xml",
+  "precompiled/themes/flat/frames/panelStyle/panelStyleFrame.xml": null
+ },
+ "editor": {
+  "nome": "NERV",
+  "destaque": "#B51B28",
+  "fundo": "#09090B",
+  "texto": "#DDD8CB",
+  "secundaria": "#91B995",
+  "realce": "#FFA600",
+  "fonte": "Bahnschrift",
+  "tamanho_chat": 14,
+  "login": "nerv/login.jpg",
+  "chat": "nerv/chat.png",
+  "ajuste": "repetir",
+  "intensidade": 100,
+  "painel": "nerv/painel.png",
+  "forca_painel": 20,
+  "marca": "nerv/marca.png"
+ }
+}

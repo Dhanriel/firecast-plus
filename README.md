@@ -28,15 +28,29 @@ A retomada de salas funciona só com o plugin e não precisa do ajudante. O cliq
 ![Editor de Skins](docs/editor.png)
 
 O atalho **Editor de Skins Firecast Plus** abre uma janela para montar a sua própria skin, sem mexer em código:
-- cinco cores: destaque, fundo, texto, secundária e realce, com presets (Cyberpunk, Original, Roxo, Azul...);
+- cinco cores: destaque, fundo, texto, secundária e realce, com presets (NERV, Cyberpunk, Original, Roxo, Azul...);
 - a fonte do programa e o tamanho do texto do chat;
 - uma imagem para a tela de login (JPG) e outra para o fundo do chat (PNG ou JPG), que pode repetir, esticar ou
   ficar no centro, com um controle de força para o texto continuar legível;
-- uma prévia ao lado, que muda na hora.
+- imagem própria para os painéis, com força independente do chat;
+- emblema PNG centralizado uma única vez no chat, separado da textura que se repete;
+- uma prévia ao lado, que muda na hora, e opções com rolagem.
 
 **Salvar** grava `skins/<nome>.json` e a pasta `skins/<nome>/`; para compartilhar a skin, mande os dois.
+As imagens são salvas com caminhos relativos para poder abrir a skin em outro computador.
 **Aplicar no Firecast** fecha e reabre o Firecast já com a skin, e **Restaurar original** volta o tema de fábrica.
 Também abre direto com `python editor_skins.py`.
+
+### NERV
+
+No Editor de Skins, escolha **NERV** para carregar a paleta preta, vermelha e âmbar, fonte Bahnschrift,
+imagem de login, malha hexagonal sem emendas para chat e painéis e um emblema NERV centralizado uma única vez. O preset também está em `/cores` após instalar
+o plugin atualizado. A imagem de login foi gerada por IA; os gráficos do chat e dos painéis são desenhados por
+`gerar_nerv.py` (Pillow só para gerar os assets). A inspiração é Evangelion; é uma skin de fã.
+
+O editor continua usando apenas a biblioteca padrão do Python. A prévia é aproximada: não mostra JPG,
+trata esticar como repetição e aproxima a transparência com pontilhado. Os painéis que usam outro estilo próprio
+do Firecast podem continuar sem a textura.
 
 ## Personalização visual e Termos de Uso
 
@@ -109,3 +123,5 @@ python editor_skins.py --teste   o editor monta uma skin completa numa pasta tem
 
 MIT (veja `LICENSE`). O repositório e o download não trazem nenhum arquivo do Firecast: na instalação, o
 `instalar.ps1` copia do Firecast já instalado no PC o SDK Lua (que todo plugin precisa levar) e o som de menção.
+
+Teste adicional das skins portáteis e painéis: `python test_skins.py` (usa uma cópia do tema).

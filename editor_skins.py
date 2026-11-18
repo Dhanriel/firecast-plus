@@ -8,13 +8,15 @@ A skin vai para skins/<nome>.json e skins/<nome>/ (imagens copiadas e o frame do
 skins/cyberpunk.json, e quem aplica e o fcplus.aplicar. Para compartilhar, mande o .json e a pasta.
 """
 import json, os, re, shutil, struct, sys, unicodedata
+from pathlib import Path
 
 import fcplus
 
 PADRAO = {"nome": "Minha skin", "destaque": "#C5003C", "fundo": "#000000", "texto": "#B8F6ED", "secundaria": "#55EAD4",
           "realce": "#F3E600", "fonte": "Roboto", "tamanho_chat": 14, "login": "", "chat": "", "ajuste": "repetir",
-          "intensidade": 100}
+          "intensidade": 100, "painel": "", "forca_painel": 20, "marca": ""}
 PRESETS = {  # destaque, fundo, texto, secundaria, realce
+    "NERV": ("#B51B28", "#09090B", "#DDD8CB", "#91B995", "#FFA600"),
     "Cyberpunk": ("#C5003C", "#000000", "#B8F6ED", "#55EAD4", "#F3E600"),
     "Original": ("#EB3449", "#212121", "#F2F2F2", "#0076A8", "#FFC700"),
     "Roxo": ("#9F34EB", "#1D192F", "#F2F2F2", "#43B8BC", "#FFC700"),
@@ -28,6 +30,7 @@ CORES = [("destaque", "Destaque", "botões, abas e seleção"), ("fundo", "Fundo
 AJUSTES = {"repetir": "tile", "esticar": "stretch", "centralizar": "center"}
 LOGIN = ["themes/flat/frames/disconnectedForm/backgrounds/bkg%d.jpg" % i for i in range(1, 5)]
 FRAME_CHAT = "themes/flat/frames/chat/logRichEdit.xml"
+FRAME_PAINEL = "themes/flat/frames/panelStyle/panelStyleFrame.xml"
 
 
 def escurecer(cor, f):
@@ -65,10 +68,22 @@ def tamanho_imagem(caminho):
     raise ValueError(f"{os.path.basename(caminho)}: use uma imagem PNG ou JPG")
 
 
-def frame_chat(imagem, w, h, ajuste, intensidade, realce):
+def frame_chat(imagem, w, h, ajuste, intensidade, realce, fundo="#212121", marca=None):
     """Frame do fundo do chat: a imagem, um veu da cor de fundo para o texto continuar legivel e a linha de realce."""
     modo = AJUSTES[ajuste]
     veu = round(1 - intensidade / 100, 2)
+    # Não desenhe uma cobertura em força máxima; o XML usa a cor escolhida, sem depender das constantes originais.
+    cobertura = f'''        <rectangle left="0" top="0" right="302" bottom="270" xradius="0" yradius="0" zOrder="-15">
+            <anchors left="true" top="true" bottom="true" right="true"/>
+            <fill color="{fundo}" kind="solid" opacity="{veu}"/>
+        </rectangle>''' if veu else ""
+    emblema = ""
+    if marca:
+        nome, mw, mh = marca
+        emblema = f'''        <image left="0" top="0" right="302" bottom="270" zOrder="-19" overflowX="center" overflowY="center">
+            <anchors left="true" top="true" bottom="true" right="true"/>
+            <source url="{nome}" left="0" top="0" right="{mw}" bottom="{mh}"/>
+        </image>'''
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <frame width="302" height="270"  >
 	<import file="../../consts.xml"/>
@@ -78,10 +93,8 @@ def frame_chat(imagem, w, h, ajuste, intensidade, realce):
 			<anchors left="true" top="true" bottom="true" right="true"/>
 			<source url="{imagem}" left="0" top="0" right="{w}" bottom="{h}"/>
 		</image>
-		<rectangle left="0" top="0" right="302" bottom="270" xradius="0" yradius="0" zOrder="-15">
-			<anchors left="true" top="true" bottom="true" right="true"/>
-			<fill color="$(bkg_color)" kind="solid" opacity="{veu}"/>
-		</rectangle>
+{emblema}
+{cobertura}
 		<rectangle left="0" top="0" right="302" bottom="2" xradius="0" yradius="0" zOrder="-10">
 			<anchors left="true" top="true" bottom="false" right="true"/>
 			<fill color="{realce}" kind="solid" opacity="0.85"/>
@@ -97,11 +110,41 @@ def apelido(nome):
     return re.sub(r"[^a-z0-9]+", "_", sem_acento).strip("_")[:30].strip("_") or "minha_skin"
 
 
+def carregar(caminho):
+    """Resolve imagens relativas ao JSON, mantendo suporte às skins antigas com caminhos absolutos."""
+    with open(caminho, encoding="utf-8") as f:
+        cfg = json.load(f)
+    e = dict(PADRAO)
+    e.update({k: cfg.get("base", {}).get(k, e[k]) for k in ("destaque", "fundo", "texto")})
+    e.update(nome=cfg.get("nome", e["nome"]), fonte=cfg.get("fonte") or e["fonte"],
+             tamanho_chat=cfg.get("tamanho_chat", 14))
+    e.update(cfg.get("editor", {}))
+    for k in ("login", "chat", "painel", "marca"):
+        if e[k]:
+            origem = Path(e[k])
+            if not origem.is_absolute():
+                origem = Path(caminho).parent / origem
+            elif not origem.exists():
+                origem = Path(caminho).with_suffix("") / origem.name
+            e[k] = str(origem.resolve())
+    return e
+
+
 def montar(e):
     """Grava skins/<apelido>.json e skins/<apelido>/ a partir do estado do editor. Devolve (apelido, cfg)."""
     for k, _, _ in CORES:
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", e[k]):
             raise ValueError(f"cor invalida em {k}: {e[k]!r}")
+    if e["ajuste"] not in AJUSTES or not 0 <= int(e["intensidade"]) <= 100 or not 0 <= int(e.get("forca_painel", 20)) <= 100:
+        raise ValueError("ajuste ou intensidade de imagem inválidos")
+    for chave in ("login", "chat", "painel", "marca"):
+        if e.get(chave):
+            tamanho_imagem(e[chave])
+    if e.get("marca"):
+        if not e.get("chat"):
+            raise ValueError("escolha um fundo do chat antes de adicionar o emblema")
+        if open(e["marca"], "rb").read(8) != b"\x89PNG\r\n\x1a\n":
+            raise ValueError("o emblema do chat precisa ser PNG, com transparência se desejar")
     a = apelido(e["nome"])
     skins = os.path.join(fcplus.HERE, "skins")
     pasta = os.path.join(skins, a)
@@ -113,19 +156,40 @@ def montar(e):
         destino = os.path.join(pasta, "login.jpg")
         if os.path.abspath(e["login"]) != os.path.abspath(destino):
             shutil.copyfile(e["login"], destino)
-        estado["login"] = destino
+        estado["login"] = f"{a}/login.jpg"
         arquivos.update({n: f"{a}/login.jpg" for n in LOGIN})
+    marca = None
+    if e.get("marca"):
+        mw, mh = tamanho_imagem(e["marca"])
+        destino = os.path.join(pasta, "marca.png")
+        if os.path.abspath(e["marca"]) != os.path.abspath(destino):
+            shutil.copyfile(e["marca"], destino)
+        estado["marca"] = f"{a}/marca.png"
+        arquivos["themes/flat/frames/chat/fcplus_marca.png"] = f"{a}/marca.png"
+        marca = ("fcplus_marca.png", mw, mh)
     if e.get("chat"):
         w, h = tamanho_imagem(e["chat"])
         ext = ".png" if open(e["chat"], "rb").read(4) == b"\x89PNG" else ".jpg"
         destino = os.path.join(pasta, "chat" + ext)
         if os.path.abspath(e["chat"]) != os.path.abspath(destino):
             shutil.copyfile(e["chat"], destino)
-        estado["chat"] = destino
+        estado["chat"] = f"{a}/chat{ext}"
         with open(os.path.join(pasta, "logRichEdit.xml"), "w", encoding="utf-8") as f:
-            f.write(frame_chat("fcplus_chat" + ext, w, h, e["ajuste"], int(e["intensidade"]), e["realce"]))
+            f.write(frame_chat("fcplus_chat" + ext, w, h, e["ajuste"], int(e["intensidade"]), e["realce"], e["fundo"], marca))
         arquivos.update({f"themes/flat/frames/chat/fcplus_chat{ext}": f"{a}/chat{ext}",
                          FRAME_CHAT: f"{a}/logRichEdit.xml", "precompiled/" + FRAME_CHAT: None})
+    if e.get("painel"):
+        w, h = tamanho_imagem(e["painel"])
+        ext = ".png" if open(e["painel"], "rb").read(4) == b"\x89PNG" else ".jpg"
+        destino = os.path.join(pasta, "painel" + ext)
+        if os.path.abspath(e["painel"]) != os.path.abspath(destino):
+            shutil.copyfile(e["painel"], destino)
+        estado["painel"] = f"{a}/painel{ext}"
+        frame = frame_chat("fcplus_painel" + ext, w, h, "repetir", int(e.get("forca_painel", 20)), e["realce"], e["fundo"])
+        with open(os.path.join(pasta, "painel.xml"), "w", encoding="utf-8") as f:
+            f.write(frame)
+        arquivos.update({"themes/flat/frames/panelStyle/fcplus_painel" + ext: f"{a}/painel{ext}",
+                         FRAME_PAINEL: f"{a}/painel.xml", "precompiled/" + FRAME_PAINEL: None})
     cfg = {"nome": e["nome"], "base": {k: e[k].upper() for k in ("destaque", "fundo", "texto")},
            "cores": cores_extras(e), "fonte": e["fonte"], "tamanho_chat": int(e["tamanho_chat"]), "arquivos": arquivos,
            "editor": estado}
@@ -210,6 +274,23 @@ def janela():
                           command=lambda: aplicar())
     aplicar_b.grid(row=1, column=0, columnspan=3, sticky="ew", padx=2, pady=(6, 2), ipady=7)
 
+    conteudo = ttk.Frame(esquerda, style="Painel.TFrame")
+    conteudo.pack(fill="both", expand=True)
+    rolagem = tk.Canvas(conteudo, bg=UI_PAINEL, highlightthickness=0, width=390)
+    barra = ttk.Scrollbar(conteudo, orient="vertical", command=rolagem.yview)
+    barra.pack(side="right", fill="y")
+    rolagem.pack(side="left", fill="both", expand=True)
+    rolagem.configure(yscrollcommand=barra.set)
+    esquerda = ttk.Frame(rolagem, style="Painel.TFrame")
+    janela_conteudo = rolagem.create_window(0, 0, window=esquerda, anchor="nw")
+    esquerda.bind("<Configure>", lambda _: rolagem.configure(scrollregion=rolagem.bbox("all")))
+    rolagem.bind("<Configure>", lambda ev: rolagem.itemconfigure(janela_conteudo, width=ev.width))
+    def roda(ev):
+        alvo = raiz.winfo_containing(ev.x_root, ev.y_root)
+        if alvo and str(alvo).startswith(str(conteudo)):
+            rolagem.yview_scroll(-int(ev.delta / 120), "units")
+    raiz.bind_all("<MouseWheel>", roda)
+
     def secao(texto):
         ttk.Label(esquerda, text=texto, style="Titulo.TLabel").pack(anchor="w", pady=(8, 3))
 
@@ -249,7 +330,9 @@ def janela():
     secao("Imagens")
     rotulos = {}
     for chave, nome, tipos in (("login", "Tela de login (JPG)", [("JPG", "*.jpg *.jpeg")]),
-                               ("chat", "Fundo do chat (PNG ou JPG)", [("Imagens", "*.png *.jpg *.jpeg")])):
+                               ("chat", "Fundo do chat (PNG ou JPG)", [("Imagens", "*.png *.jpg *.jpeg")]),
+                               ("painel", "Painéis (PNG ou JPG)", [("Imagens", "*.png *.jpg *.jpeg")]),
+                               ("marca", "Emblema único no chat (PNG)", [("PNG", "*.png")])):
         linha = ttk.Frame(esquerda, style="Painel.TFrame")
         linha.pack(anchor="w", fill="x", pady=2)
         ttk.Label(linha, text=nome).pack(anchor="w")
@@ -265,6 +348,13 @@ def janela():
     variaveis["intensidade"] = tk.IntVar(value=e["intensidade"])
     ttk.Scale(linha, from_=10, to=100, variable=variaveis["intensidade"], length=120,
               command=lambda _v: redesenhar()).pack(side="left", padx=4)
+
+    linha = ttk.Frame(esquerda, style="Painel.TFrame")
+    linha.pack(anchor="w", fill="x", pady=4)
+    ttk.Label(linha, text="Força nos painéis").pack(side="left")
+    variaveis["forca_painel"] = tk.IntVar(value=e["forca_painel"])
+    ttk.Scale(linha, from_=0, to=100, variable=variaveis["forca_painel"], length=150,
+              command=lambda _: redesenhar()).pack(side="left", padx=4)
 
     def ler():
         e["nome"] = vnome.get().strip() or "Minha skin"
@@ -283,10 +373,17 @@ def janela():
             redesenhar()
 
     def usar_preset(n):
-        for (k, _, _), v in zip(CORES, PRESETS[n]):
-            e[k] = v
-        if n == "Cyberpunk":
-            variaveis["fonte"].set("Bahnschrift" if "Bahnschrift" in fontes else "Roboto")
+        caminho = os.path.join(fcplus.HERE, "skins", n.lower() + ".json")
+        if n == "NERV" and os.path.exists(caminho):
+            e.update(carregar(caminho))
+            vnome.set(e["nome"])
+            for k, v in variaveis.items():
+                v.set(e[k])
+        else:
+            for (k, _, _), v in zip(CORES, PRESETS[n]):
+                e[k] = v
+            if n == "Cyberpunk":
+                variaveis["fonte"].set("Bahnschrift" if "Bahnschrift" in fontes else "Roboto")
         redesenhar()
 
     def escolher_imagem(k, tipos):
@@ -297,6 +394,8 @@ def janela():
             tamanho_imagem(p)
             if k == "login" and open(p, "rb").read(2) != b"\xff\xd8":
                 raise ValueError("a tela de login aceita só JPG")
+            if k == "marca" and open(p, "rb").read(8) != b"\x89PNG\r\n\x1a\n":
+                raise ValueError("o emblema aceita só PNG")
         except ValueError as erro:
             messagebox.showerror("Imagem", str(erro), parent=raiz)
             return
@@ -304,6 +403,7 @@ def janela():
         redesenhar()
 
     imagens_tk = {}
+    recortes = []
 
     def foto(p):
         if p not in imagens_tk:
@@ -317,7 +417,7 @@ def janela():
         ler()
         for k, b in amostras.items():
             b.configure(bg=e[k], activebackground=e[k])
-        for k in ("login", "chat"):
+        for k in ("login", "chat", "painel", "marca"):
             if e[k]:
                 w, h = tamanho_imagem(e[k])
                 rotulos[k].configure(text=f"{os.path.basename(e[k])}  ({w}×{h})")
@@ -329,6 +429,7 @@ def janela():
     def desenhar_previa():
         c = cores_derivadas(e)
         tela.delete("all")
+        recortes.clear()
         W, H = max(tela.winfo_width(), 700), max(tela.winfo_height(), 560)
         f = lambda t, peso="normal": (e["fonte"], t, peso)
         tela.create_rectangle(0, 0, W, H, fill=c("bkg_color"), width=0)
@@ -341,13 +442,16 @@ def janela():
                 for yy in range(y0, y1, img.height()):
                     for xx in range(x0, x1, img.width()):
                         tela.create_image(xx, yy, image=img, anchor="nw")
-            veu = 1 - e["intensidade"] / 100
-            if veu > 0.05:
-                tela.create_rectangle(x0, y0, x1, y1, fill=c("bkg_color"), width=0,
-                                      stipple="gray75" if veu > 0.7 else "gray50" if veu > 0.4 else "gray25")
         elif e["chat"]:
             tela.create_text((x0 + x1) // 2, (y0 + y1) // 2, text="(o Tk não mostra JPG aqui; no Firecast aparece)",
                              fill=c("state_text_content_foreground_color"), font=f(10))
+        marca = foto(e["marca"]) if e.get("marca") else None
+        if marca:
+            tela.create_image((x0 + x1) // 2, (y0 + y1) // 2, image=marca)
+        veu = 1 - e["intensidade"] / 100
+        if e["chat"] and veu > 0.05:
+            tela.create_rectangle(x0, y0, x1, y1, fill=c("bkg_color"), width=0,
+                                  stipple="gray75" if veu > 0.7 else "gray50" if veu > 0.4 else "gray25")
         tela.create_rectangle(x0, y0, x1, y0 + 2, fill=e["realce"] if e["chat"] else c("bkg_color"), width=0)
         # barra de abas e laterais (cobrem o que a imagem passou da area do chat)
         tela.create_rectangle(0, 0, W, y0, fill=c("dark_bkg_color"), width=0)
@@ -355,11 +459,27 @@ def janela():
         tela.create_rectangle(38, y0 - 4, 120, y0 - 1, fill=c("dominant_color"), width=0)
         tela.create_rectangle(0, y0, 36, H, fill=c("dark_bkg_color"), width=0)
         tela.create_rectangle(36, y0, x0, H, fill=c("sidebar_content_bkg_color"), width=0)
+        def painel(a, b, d, h):
+            img = foto(e["painel"]) if e.get("painel") else None
+            if not img:
+                return
+            for yy in range(b, h, img.height()):
+                for xx in range(a, d, img.width()):
+                    pedaco = tk.PhotoImage(width=min(img.width(), d-xx), height=min(img.height(), h-yy))
+                    pedaco.tk.call(pedaco, "copy", img, "-from", 0, 0, min(img.width(), d-xx), min(img.height(), h-yy))
+                    recortes.append(pedaco)
+                    tela.create_image(xx, yy, image=pedaco, anchor="nw")
+            veu = 1 - int(e.get("forca_painel", 20)) / 100
+            if veu > 0:
+                tela.create_rectangle(a, b, d, h, fill=c("bkg_color"), width=0,
+                                      stipple="gray75" if veu > 0.7 else "gray50" if veu > 0.4 else "gray25")
+        painel(36, y0, x0, H)
         tela.create_rectangle(46, y0 + 10, x0 - 10, y0 + 36, fill=c("sidebar_search_edit_bkg_color"), width=0)
         tela.create_text(54, y0 + 23, text="Procurar na biblioteca", fill=c("sidebar_toolbar_label_font_color"), font=f(9), anchor="w")
         for i, n in enumerate(["Cenário", "Fichas", "NPCs", "Sistema"]):
             tela.create_text(58, y0 + 58 + i * 26, text=n, fill=c("face_color"), font=f(10, "bold"), anchor="w")
         tela.create_rectangle(x1, y0, W, H, fill=c("sidebar_content_bkg_color"), width=0)
+        painel(x1, y0, W, H)
         tela.create_text(x1 + 14, y0 + 16, text="Mestre", fill=c("face_color"), font=f(10, "bold"), anchor="w")
         tela.create_oval(x1 + 14, y0 + 34, x1 + 42, y0 + 62, fill=c("content_bkg_color"), width=0)
         tela.create_oval(x1 + 34, y0 + 52, x1 + 44, y0 + 62, fill=c("online_state_color"), width=0)
@@ -414,15 +534,11 @@ def janela():
                                        filetypes=[("Skin do Firecast Plus", "*.json")])
         if not p:
             return
-        cfg = json.load(open(p, encoding="utf-8"))
-        novo = dict(PADRAO)
-        if "editor" in cfg:
-            novo.update(cfg["editor"])
-        else:  # skin feita a mao, como a cyberpunk.json: pega o que da
-            novo.update({k: cfg.get("base", {}).get(k, novo[k]) for k in ("destaque", "fundo", "texto")})
-            novo["nome"], novo["fonte"] = cfg.get("nome", novo["nome"]), cfg.get("fonte") or novo["fonte"]
-            novo["tamanho_chat"] = cfg.get("tamanho_chat", 14)
-        e.update(novo)
+        try:
+            e.update(carregar(p))
+        except (OSError, ValueError) as erro:
+            messagebox.showerror("Abrir", str(erro), parent=raiz)
+            return
         vnome.set(e["nome"])
         for k, v in variaveis.items():
             v.set(e[k])
@@ -481,7 +597,11 @@ def teste():
         assert set(cfg["arquivos"]) == set(LOGIN) | {"themes/flat/frames/chat/fcplus_chat.png", FRAME_CHAT, "precompiled/" + FRAME_CHAT}
         for origem in filter(None, cfg["arquivos"].values()):
             assert os.path.exists(os.path.join(fcplus.HERE, "skins", origem)), origem
-        assert 'opacity="0.0"' in open(os.path.join(fcplus.HERE, "skins", a, "logRichEdit.xml"), encoding="utf-8").read()
+        frame = xml.dom.minidom.parse(os.path.join(fcplus.HERE, "skins", a, "logRichEdit.xml"))
+        assert len(frame.getElementsByTagName("rectangle")) == 1  # só a linha de realce, sem cobertura em 100%
+        parcial = xml.dom.minidom.parseString(frame_chat("chat.png", 512, 512, "repetir", 60, "#FFA600", "#09090B"))
+        fill = parcial.getElementsByTagName("fill")[0]
+        assert fill.getAttribute("color") == "#09090B" and fill.getAttribute("opacity") == "0.4"
         assert cfg_reaberto_igual(a, cfg)
         for ruim in (dict(e, destaque="vermelho"), dict(e, login=os.path.join(pasta, "chat.png"))):
             try:
