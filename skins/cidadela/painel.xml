@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<frame width="50" height="50" autoScaleX="true" autoScaleY="true">
+	<import file="../../consts.xml"/>
+	<draw>
+		<!-- gerado pelo Editor de Skins do Firecast Plus -->
+		<rectangle left="0" top="0" right="50" bottom="50" xradius="4" yradius="4" zOrder="-25">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="#111318" kind="solid"/>
+		</rectangle>
+		<image left="0" top="0" right="50" bottom="50" zOrder="-20" overflowX="tile" overflowY="tile">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<source url="fcplus_painel.png" left="0" top="0" right="256" bottom="256"/>
+		</image>
+		<rectangle left="0" top="0" right="50" bottom="50" xradius="4" yradius="4" zOrder="-15">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="#111318" kind="solid" opacity="0.35"/>
+		</rectangle>
+		<rectangle left="0" top="0" right="50" bottom="50" xradius="4" yradius="4" zOrder="-10">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<stroke color="#D4AF37" size="1" opacity="0.65"/>
+		</rectangle>
+		<rectangle left="0" top="0" right="50" bottom="1" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="true" top="true" bottom="false" right="true"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.55"/>
+		</rectangle>
+	</draw>
+</frame>

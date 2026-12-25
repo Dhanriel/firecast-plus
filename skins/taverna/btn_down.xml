@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<frame width="170" height="30" autoScaleY="true" autoScaleX="true">
+	<import file="../../consts.xml"/>
+	<padding left="12" top="5" bottom="5" right="12" />
+	<draw>
+		<!-- gerado pelo Editor de Skins do Firecast Plus -->
+		<rectangle left="0" top="0" right="170" bottom="30" xradius="5" yradius="5" zOrder="-1">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="#512B13" kind="solid"/>
+			<stroke color="#E0A952" size="1" opacity="0.9"/>
+		</rectangle>
+	</draw>
+</frame>

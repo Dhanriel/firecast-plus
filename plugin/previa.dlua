@@ -10,56 +10,103 @@ local previa = {}
 
 local LIMITE = 8 * 1024 * 1024 -- imagens maiores que isso nao viram previa
 local EXT = {png = true, jpg = true, jpeg = true, gif = true, webp = true}
+local EXT_NAO_IMG = {
+	html = true, htm = true, pdf = true, zip = true, rar = true, ["7z"] = true,
+	exe = true, mp4 = true, mkv = true, mp3 = true, txt = true, xml = true,
+	json = true, doc = true, docx = true,
+}
 
 local cfg = NDB.load("previa.xml")
 if cfg.imagens == nil then cfg.imagens = true end
 if cfg.videos == nil then cfg.videos = true end
 
 local recentes = {} -- url -> os.time(), para nao repetir a mesma previa
-local janela = {}   -- os.time() das ultimas previas, para nao inundar o chat (ex.: historico ao entrar)
+local janela = {}   -- os.time() das ultimas previas mostradas
+local entrouEm = {} -- codigo da mesa -> os.time(), para ignorar historico ao entrar
+
+local function limparPontuacaoFim(url)
+	while true do
+		local ultimo = url:sub(-1)
+		if ultimo == "." or ultimo == "," or ultimo == ";" or ultimo == ":" or ultimo == "!" or ultimo == "?" then
+			url = url:sub(1, -2)
+		elseif ultimo == ")" then
+			local abres = select(2, url:gsub("%(", ""))
+			local fechas = select(2, url:gsub("%)", ""))
+			if fechas > abres then
+				url = url:sub(1, -2)
+			else
+				break
+			end
+		else
+			break
+		end
+	end
+	return url
+end
 
 -- so http/https, sem caracteres que quebrariam a marcacao [§I ...]
 function previa.links(texto)
 	local t = {}
 	texto = tostring(texto or ""):gsub("%[§I[^%]]*%]", "") -- imagem que o chat ja mostra (ex.: print colado)
 	for url in texto:gmatch("https?://[^%s%[%]<>\"'§]+") do
-		url = url:gsub("[%.,;:!%?%)]+$", "") -- pontuacao colada no fim da frase
-		if #t < 3 then t[#t + 1] = url end
+		url = limparPontuacaoFim(url)
+		if url ~= "" and #t < 3 then t[#t + 1] = url end
 	end
 	return t
 end
 
 function previa.youtubeID(url)
-	local id = url:match("^https?://[%w%.]*youtube%.com/watch%?.-v=([%w_%-]+)")
+	local id = nil
+	if url:match("^https?://[%w%.%-]*youtube%.com/watch%?") then
+		id = url:match("[?&]v=([%w_%-]+)")
+	end
+	id = id
 		or url:match("^https?://youtu%.be/([%w_%-]+)")
-		or url:match("^https?://[%w%.]*youtube%.com/shorts/([%w_%-]+)")
+		or url:match("^https?://[%w%.%-]*youtube%.com/shorts/([%w_%-]+)")
+		or url:match("^https?://[%w%.%-]*youtube%.com/live/([%w_%-]+)")
+		or url:match("^https?://[%w%.%-]*youtube%.com/embed/([%w_%-]+)")
 	if id ~= nil and #id == 11 then return id end
 end
 
-function previa.extensao(url)
-	local ext = (url:match("^[^?#]+%.(%w+)$") or url:match("^[^?#]+%.(%w+)[?#]") or ""):lower()
-	return EXT[ext] == true
+local function extrairExt(url)
+	return (url:match("^[^?#]+%.(%w+)$") or url:match("^[^?#]+%.(%w+)[?#]") or ""):lower()
 end
 
-local function podeMostrar(url)
+function previa.extensao(url)
+	return EXT[extrairExt(url)] == true
+end
+
+function previa.extensaoNaoImagem(url)
+	return EXT_NAO_IMG[extrairExt(url)] == true
+end
+
+local function jaVisto(url)
 	local agora = os.time()
-	if recentes[url] ~= nil and agora - recentes[url] < 30 then return false end
-	local n = 0
-	for _, t in ipairs(janela) do if agora - t < 10 then n = n + 1 end end
-	if n >= 4 then return false end
+	for u, t in pairs(recentes) do
+		if agora - t >= 30 then recentes[u] = nil end
+	end
+	if recentes[url] ~= nil then return true end
 	recentes[url] = agora
-	table.insert(janela, agora)
-	if #janela > 20 then table.remove(janela, 1) end
+	return false
+end
+
+local function consumirCota()
+	local agora = os.time()
+	local n = 0
+	for i = #janela, 1, -1 do
+		if agora - janela[i] < 10 then
+			n = n + 1
+		else
+			table.remove(janela, i)
+		end
+	end
+	if n >= 4 then return false end
+	janela[#janela + 1] = agora
 	return true
 end
 
 local function escrever(chat, texto)
 	pcall(function() chat:escrever(texto) end)
-end
-
-local function desescaparJSON(s)
-	s = s:gsub("\\u(%x%x%x%x)", function(h) return utf8.char(tonumber(h, 16)) end)
-	return (s:gsub("\\(.)", {n = " ", t = " ", r = "", ["\""] = "\"", ["\\"] = "\\", ["/"] = "/"}))
 end
 
 local function requisicao(metodo, url, aoResponder)
@@ -73,38 +120,67 @@ local function requisicao(metodo, url, aoResponder)
 end
 
 local function mostrarVideo(chat, id)
+	if not consumirCota() then return end
 	local link = "https://youtu.be/" .. id
 	requisicao("GET", "https://www.youtube.com/oembed?format=json&url=" .. Internet.httpEncode(link), function(r)
-		local titulo = r ~= nil and r.status == 200 and tostring(r.responseText or ""):match('"title"%s*:%s*"(.-[^\\])"')
-		if titulo then titulo = desescaparJSON(titulo):gsub("[%[§]", "") else titulo = "Vídeo do YouTube" end -- sem marcacao no titulo
+		local titulo = r ~= nil and r.status == 200 and UI.jsonString(tostring(r.responseText or ""), "title") or nil
+		if titulo then
+			titulo = titulo:gsub("[%c]+", " "):gsub("[%[§]", "")
+		else
+			titulo = "Vídeo do YouTube"
+		end
 		escrever(chat, "[§I https://img.youtube.com/vi/" .. id .. "/hqdefault.jpg]")
 		escrever(chat, "▶ " .. titulo .. " — " .. link)
 	end)
 end
 
 local function mostrarImagem(chat, url)
+	if previa.extensaoNaoImagem(url) then return end
 	local extOk = previa.extensao(url)
 	requisicao("HEAD", url, function(r)
-		local tipo = r ~= nil and r.status == 200 and tostring(r:getResponseHeader("Content-Type") or ""):lower() or ""
-		local tamanho = r ~= nil and r.status == 200 and tonumber(r:getResponseHeader("Content-Length") or "") or nil
-		local ehImagem = tipo:find("^image/") ~= nil or (extOk and tipo == "") -- sem resposta, confia na extensao
+		local ehImagem = false
+		local tamanho = nil
+		if r == nil then
+			ehImagem = extOk -- falha de rede/CORS: confia apenas em extensao explicita de imagem
+		elseif r.status == 200 then
+			local tipo = tostring(r:getResponseHeader("Content-Type") or ""):lower()
+			tamanho = tonumber(r:getResponseHeader("Content-Length") or "")
+			ehImagem = tipo:find("^image/") ~= nil
+		elseif r.status == 405 then
+			ehImagem = extOk -- servidor nao aceita HEAD: confia na extensao
+		else
+			ehImagem = false -- 403/404/5xx: nao mostra imagem quebrada
+		end
 		if not ehImagem then return end
 		if tamanho ~= nil and tamanho > LIMITE then
-			escrever(chat, string.format("Imagem grande demais para prévia (%.1f MB), abra pelo link.", tamanho / 1048576))
+			if consumirCota() then
+				escrever(chat, string.format("Imagem grande demais para prévia (%.1f MB), abra pelo link.", tamanho / 1048576))
+			end
 			return
 		end
+		if not consumirCota() then return end
 		escrever(chat, "[§I " .. url .. "]")
 	end)
 end
 
+Firecast.Messaging.listen("MesaJoined", function(message)
+	if message.me and message.room ~= nil then
+		entrouEm[tostring(message.room.codigoInterno)] = os.time()
+	end
+end)
+
 Firecast.Messaging.listen("ChatMessage", function(message)
 	local chat = message.chat
 	if chat == nil or not (cfg.imagens or cfg.videos) then return end
+	if message.room ~= nil then
+		local mc = tostring(message.room.codigoInterno)
+		if entrouEm[mc] ~= nil and os.time() - entrouEm[mc] < 2 then return end -- ignora historico ao entrar
+	end
 	for _, url in ipairs(previa.links(message.content)) do
 		local id = previa.youtubeID(url)
 		if id ~= nil then
-			if cfg.videos and podeMostrar(url) then mostrarVideo(chat, id) end
-		elseif cfg.imagens and podeMostrar(url) then
+			if cfg.videos and not jaVisto(url) then mostrarVideo(chat, id) end
+		elseif cfg.imagens and not jaVisto(url) then
 			mostrarImagem(chat, url)
 		end
 	end
@@ -128,11 +204,18 @@ end
 
 -- autoteste das partes puras
 assert(previa.youtubeID("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1") == "dQw4w9WgXcQ")
+assert(previa.youtubeID("https://www.youtube.com/watch?tv=dQw4w9WgXcQ") == nil)
+assert(previa.youtubeID("https://www.youtube.com/watch?feature=x&v=dQw4w9WgXcQ") == "dQw4w9WgXcQ")
 assert(previa.youtubeID("https://youtu.be/dQw4w9WgXcQ") == "dQw4w9WgXcQ")
 assert(previa.youtubeID("https://youtube.com/shorts/dQw4w9WgXcQ?feature=x") == "dQw4w9WgXcQ")
+assert(previa.youtubeID("https://youtube.com/live/dQw4w9WgXcQ?feature=x") == "dQw4w9WgXcQ")
+assert(previa.youtubeID("https://www.youtube.com/embed/dQw4w9WgXcQ") == "dQw4w9WgXcQ")
 assert(previa.youtubeID("https://example.com/watch?v=x") == nil)
 assert(previa.extensao("https://a.com/x.PNG?w=2") and previa.extensao("http://a.com/b/c.gif") and not previa.extensao("https://a.com/png"))
+assert(previa.extensaoNaoImagem("https://a.com/doc.pdf") and previa.extensaoNaoImagem("https://a.com/page.html"))
 assert(previa.links("olha https://a.com/x.png, e [§I https://b.com/y]")[1] == "https://a.com/x.png")
+assert(previa.links("https://en.wikipedia.org/wiki/File:Foo_(bar).png")[1] == "https://en.wikipedia.org/wiki/File:Foo_(bar).png")
+assert(previa.links("(veja https://a.com/x.png)")[1] == "https://a.com/x.png")
 assert(#previa.links("[§I https://firedrive.com/print.png]") == 0 and #previa.links("[§Ihttps://a.com/x.png]") == 0)
 assert(#previa.links("ftp://a.com/x.png javascript:alert(1)") == 0)
 

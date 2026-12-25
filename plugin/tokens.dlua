@@ -2,13 +2,24 @@ require("firecast.lua")
 require("scene.lua")
 local ChatInfo = require("chatinfo.dlua")
 local Aura = require("aura.dlua")
+local UI = require("ui.dlua")
 
--- Botoes "Meu token" / "Remover meu token" no mapa. O mestre cria direto; o jogador pede ao plugin
+-- Botoes "Meu token" / "Remover meu token" / "Aura" no mapa. O mestre cria direto; o jogador pede ao plugin
 -- do mestre por mensagem do mapa, e o mestre so atende pelo remetente que o Firecast informa.
 local MSG = "fcplus.token"
 
 local cliquePendente = {}
 local ouvintes = {} -- mantem vivos os ouvintes de mensagem de cada mapa
+local seqPedido = 0
+
+local function limparCenasMortas()
+	for s in pairs(ouvintes) do
+		if s.isObjectAlive == false then ouvintes[s] = nil end
+	end
+	for s in pairs(cliquePendente) do
+		if s.isObjectAlive == false then cliquePendente[s] = nil end
+	end
+end
 
 local function escrever(scene, texto)
 	local mesa = Firecast.getMesaDe(scene)
@@ -67,7 +78,7 @@ local function eu(scene)
 end
 
 local function pedir(scene, acao, x, y)
-	local mesa, jogador = eu(scene)
+	local _, jogador = eu(scene)
 	if jogador == nil then
 		escrever(scene, "Nao achei voce nesta mesa.")
 		return
@@ -80,7 +91,8 @@ local function pedir(scene, acao, x, y)
 		end
 		return
 	end
-	local pedido = tostring(scene.currentUserID) .. ":" .. tostring(os.time())
+	seqPedido = seqPedido + 1
+	local pedido = tostring(scene.currentUserID) .. ":" .. tostring(os.time()) .. ":" .. tostring(seqPedido)
 	scene:broadcastMessage(MSG, {acao = acao, x = x, y = y, userID = scene.currentUserID, pedido = pedido}, false)
 	setTimeout(function()
 		if not scene.isObjectAlive then return end
@@ -94,6 +106,37 @@ end
 -- token e do jogador: o Firecast diz que e dele, ou foi criado pelo "Meu token" para ele
 local function ehDe(token, dono)
 	return login(token.userData and token.userData.fcplusDono) == dono or login(token.ownerUserID) == dono
+end
+
+local function acharTokenDoPedido(scene, msg, dono)
+	if type(msg.tokenID) == "number" then
+		local ok, obj = pcall(function() return SceneWrappers and SceneWrappers.objectFromID(msg.tokenID) end)
+		if ok and obj ~= nil and obj.objectType == "token" and ehDe(obj, dono) then
+			return obj
+		end
+		for i = 1, #scene.items do
+			local it = scene.items[i]
+			if it ~= nil and it.objectID == msg.tokenID and it.objectType == "token" and ehDe(it, dono) then
+				return it
+			end
+		end
+	end
+	if type(msg.x) == "number" and type(msg.y) == "number" then
+		local ok, lista = pcall(function() return scene.items:enumAtPoint(msg.x, msg.y, "tokens") end)
+		if ok and type(lista) == "table" then
+			for i = #lista, 1, -1 do
+				local it = lista[i]
+				if it ~= nil and it.objectType == "token" and ehDe(it, dono) then
+					return it
+				end
+			end
+		end
+		local topo = scene.items:itemAtPoint(msg.x, msg.y, "tokens")
+		if topo ~= nil and topo.objectType == "token" and ehDe(topo, dono) then
+			return topo
+		end
+	end
+	return nil
 end
 
 local function botaoAura(scene)
@@ -117,11 +160,21 @@ local function botaoAura(scene)
 			return
 		end
 		pcall(Aura.aplicar, scene, token, o) -- tenta direto; se o Firecast desfizer, pede ao mestre
+		local corEsperada = UI.corHex(o.cor, "#A040FF")
+		local tamEsperado = tostring(o.tamanho)
+		local forcaEsperada = tostring(o.forca)
+		local estiloEsperado = tostring(o.estilo or "luz")
 		setTimeout(function()
 			if not scene.isObjectAlive or not token.isObjectAlive then return end
-			if Aura.ler(token).ligada == (o.ligada == true) then return end
+			local atual = Aura.ler(token)
+			local bateu = (atual.ligada == (o.ligada == true))
+				and (not o.ligada or (atual.estilo == estiloEsperado and atual.cor == corEsperada and atual.tamanho == tamEsperado and atual.forca == forcaEsperada))
+			if bateu then return end
 			local x, y = token:getCenter()
-			scene:broadcastMessage(MSG, {acao = "aura", x = x, y = y, userID = scene.currentUserID, opcoes = o}, false)
+			scene:broadcastMessage(MSG, {
+				acao = "aura", tokenID = token.objectID, x = x, y = y,
+				userID = scene.currentUserID, opcoes = o,
+			}, false)
 		end, 2000)
 	end)
 end
@@ -131,34 +184,48 @@ local function cancelarClique(scene)
 	if p == nil then return end
 	cliquePendente[scene] = nil
 	pcall(function()
-		if scene.isObjectAlive ~= false and scene.viewport.onMouseUp == p.handler then
+		if scene.isObjectAlive == false then return end
+		if p.listenerId ~= nil and type(scene.viewport.removeEventListener) == "function" then
+			scene.viewport:removeEventListener(p.listenerId)
+		elseif scene.viewport.onMouseUp == p.handler then
 			scene.viewport.onMouseUp = p.anterior
 		end
 	end)
 end
 
--- mesmo esquema do plugin D&D 5e - Mapa e Magias: o proximo clique no mapa escolhe o lugar
 local function armarClique(scene, callback)
 	cancelarClique(scene)
-	local anterior = scene.viewport.onMouseUp
-	local registro = {anterior = anterior}
-	registro.handler = function(event)
-		if type(anterior) == "function" then pcall(anterior, event) end
+	local registro = {}
+	local function aoClicar(event)
 		if cliquePendente[scene] ~= registro then return end
 		cancelarClique(scene)
+		if event ~= nil and (event.button == "right" or event.button == 2) then
+			escrever(scene, "Posicionamento de token cancelado.")
+			return
+		end
 		local x, y = scene.viewport:screenToWorld(event.x, event.y)
 		local ok, erro = pcall(callback, x, y)
 		if not ok then escrever(scene, "Erro: " .. tostring(erro)) end
 	end
+	if type(scene.viewport.addEventListener) == "function" then
+		registro.listenerId = scene.viewport:addEventListener("onMouseUp", aoClicar)
+	else
+		registro.anterior = scene.viewport.onMouseUp
+		registro.handler = function(event)
+			if type(registro.anterior) == "function" then pcall(registro.anterior, event) end
+			aoClicar(event)
+		end
+		scene.viewport.onMouseUp = registro.handler
+	end
 	cliquePendente[scene] = registro
-	scene.viewport.onMouseUp = registro.handler
-	escrever(scene, "Clique no mapa onde o seu token deve aparecer.")
+	escrever(scene, "Clique no mapa onde o seu token deve aparecer (botão direito cancela).")
 	setTimeout(function()
 		if cliquePendente[scene] == registro then cancelarClique(scene) end
 	end, 60000)
 end
 
 SceneLib.registerPlugin(function(scene, attachment)
+	limparCenasMortas()
 	scene.viewport:setupToolCategory("FCPlus", "Firecast Plus", 60)
 	scene.viewport:addToolButton("FCPlus", "Meu token", "/icons/token.png", 1, {}, function()
 		armarClique(scene, function(x, y) pedir(scene, "criar", x, y) end)
@@ -186,9 +253,9 @@ SceneLib.registerPlugin(function(scene, attachment)
 			end, math.random(1, 400))
 		elseif msg.acao == "remover" then
 			removerDe(scene, login(jogador.login))
-		elseif msg.acao == "aura" and type(msg.x) == "number" and type(msg.y) == "number" and type(msg.opcoes) == "table" then
-			local token = scene.items:itemAtPoint(msg.x, msg.y, "tokens")
-			if token ~= nil and token.objectType == "token" and ehDe(token, login(jogador.login)) then
+		elseif msg.acao == "aura" and type(msg.opcoes) == "table" then
+			local token = acharTokenDoPedido(scene, msg, login(jogador.login))
+			if token ~= nil then
 				Aura.aplicar(scene, token, msg.opcoes) -- aplicar valida cor/tamanho/intensidade
 			end
 		end

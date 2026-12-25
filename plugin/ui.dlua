@@ -1,12 +1,59 @@
 require("rrpgGUI.lua")
 require("vhd.lua")
+require("internet.lua")
 local Utils = require("utils.lua")
 
--- helpers para montar janelas em Lua puro (sem .lfm compilado pelo rdk) e falar com o ajudante
+-- helpers para montar janelas em Lua puro (sem .lfm compilado pelo rdk) e falar com o ajudante HTTP local
 local ui = {}
 
--- grava um arquivo na pasta do plugin (%APPDATA%\Firecast\Plugins\momotoro.firecast.plus_vhd), que o ajudante le.
--- Devolve false se o arquivo estiver preso (o ajudante ou um antivirus lendo naquele instante): sem janela de erro.
+ui.HELPER_URL = "http://127.0.0.1:47821"
+
+local janelasAbertas = {}
+
+local CORES_NOMEADAS = {
+	aliceblue = "#F0F8FF", antiquewhite = "#FAEBD7", aqua = "#00FFFF", aquamarine = "#7FFFD4",
+	azure = "#F0FFFF", beige = "#F5F5DC", bisque = "#FFE4C4", black = "#000000",
+	blue = "#0000FF", blueviolet = "#8A2BE2", brown = "#A52A2A", cadetblue = "#5F9EA0",
+	chartreuse = "#7FFF00", chocolate = "#D2691E", coral = "#FF7F50", cornflowerblue = "#6495ED",
+	crimson = "#DC143C", cyan = "#00FFFF", darkblue = "#00008B", darkcyan = "#008B8B",
+	darkgoldenrod = "#B8860B", darkgray = "#A9A9A9", darkgreen = "#006400", darkgrey = "#A9A9A9",
+	darkmagenta = "#8B008B", darkorange = "#FF8C00", darkorchid = "#9932CC", darkred = "#8B0000",
+	darksalmon = "#E9967A", darkseagreen = "#8FBC8F", darkslateblue = "#483D8B", darkslategray = "#2F4F4F",
+	darkturquoise = "#00CED1", darkviolet = "#9400D3", deeppink = "#FF1493", deepskyblue = "#00BFFF",
+	dimgray = "#696969", dodgerblue = "#1E90FF", firebrick = "#B22222", forestgreen = "#228B22",
+	fuchsia = "#FF00FF", gainsboro = "#DCDCDC", gold = "#FFD700", goldenrod = "#DAA520",
+	gray = "#808080", green = "#008000", greenyellow = "#ADFF2F", grey = "#808080",
+	hotpink = "#FF69B4", indianred = "#CD5C5C", indigo = "#4B0082", ivory = "#FFFFF0",
+	khaki = "#F0E68C", lavender = "#E6E6FA", lightblue = "#ADD8E6", lightcoral = "#F08080",
+	lightcyan = "#E0FFFF", lightgray = "#D3D3D3", lightgreen = "#90EE90", lightgrey = "#D3D3D3",
+	lightpink = "#FFB6C1", lightsalmon = "#FFA07A", lightseagreen = "#20B2AA", lightskyblue = "#87CEFA",
+	lightyellow = "#FFFFE0", lime = "#00FF00", limegreen = "#32CD32", magenta = "#FF00FF",
+	maroon = "#800000", mediumblue = "#0000CD", mediumorchid = "#BA55D3", mediumpurple = "#9370DB",
+	mediumseagreen = "#3CB371", mediumturquoise = "#48D1CC", mediumvioletred = "#C71585", midnightblue = "#191970",
+	navy = "#000080", olive = "#808000", orange = "#FFA500", orangered = "#FF4500",
+	orchid = "#DA70D6", palegreen = "#98FB98", paleturquoise = "#AFEEEE", palevioletred = "#DB7093",
+	peru = "#CD853F", pink = "#FFC0CB", plum = "#DDA0DD", powderblue = "#B0E0E6",
+	purple = "#800080", rebeccapurple = "#663399", red = "#FF0000", rosybrown = "#BC8F8F",
+	royalblue = "#4169E1", saddlebrown = "#8B4513", salmon = "#FA8072", sandybrown = "#F4A460",
+	seagreen = "#2E8B57", sienna = "#A0522D", silver = "#C0C0C0", skyblue = "#87CEEB",
+	slateblue = "#6A5ACD", slategray = "#708090", snow = "#FFFAFA", springgreen = "#00FF7F",
+	steelblue = "#4682B4", tan = "#D2B48C", teal = "#008080", thistle = "#D8BFD8",
+	tomato = "#FF6347", turquoise = "#40E0D0", violet = "#EE82EE", wheat = "#F5DEB3",
+	white = "#FFFFFF", whitesmoke = "#F5F5F5", yellow = "#FFFF00", yellowgreen = "#9ACD32",
+}
+
+function ui.corHex(c, padrao)
+	local s = tostring(c or "")
+	if s:match("^#%x%x%x%x%x%x") then
+		return s:sub(1, 7):upper()
+	end
+	local nome = CORES_NOMEADAS[string.lower(s)]
+	if nome ~= nil then return nome end
+	return padrao or "#A040FF"
+end
+
+-- grava um arquivo na pasta do plugin (%APPDATA%\Firecast\Plugins\momotoro.firecast.plus_vhd).
+-- Mantido para compatibilidade; devolve false se o arquivo estiver preso.
 function ui.escrever(nome, texto)
 	return (pcall(function()
 		if VHD.fileExists(nome) then VHD.deleteFile(nome) end
@@ -18,6 +65,217 @@ function ui.escrever(nome, texto)
 	end))
 end
 
+local function escaparString(s)
+	return '"' .. s:gsub('[%z\1-\31\\"]', function(ch)
+		if ch == '"' then return '\\"'
+		elseif ch == '\\' then return '\\\\'
+		elseif ch == '\b' then return '\\b'
+		elseif ch == '\f' then return '\\f'
+		elseif ch == '\n' then return '\\n'
+		elseif ch == '\r' then return '\\r'
+		elseif ch == '\t' then return '\\t'
+		else return string.format('\\u%04x', ch:byte())
+		end
+	end) .. '"'
+end
+
+local function ehArray(t)
+	local max, n = 0, 0
+	for k in pairs(t) do
+		if type(k) ~= "number" or k < 1 or k % 1 ~= 0 then return false end
+		if k > max then max = k end
+		n = n + 1
+	end
+	return n == max
+end
+
+function ui.jsonEncode(v)
+	local tv = type(v)
+	if v == nil then return "null"
+	elseif tv == "boolean" then return v and "true" or "false"
+	elseif tv == "number" then
+		if v ~= v or v == math.huge or v == -math.huge then return "null" end
+		return tostring(v)
+	elseif tv == "string" then return escaparString(v)
+	elseif tv == "table" then
+		if ehArray(v) then
+			local parts = {}
+			for i = 1, #v do parts[i] = ui.jsonEncode(v[i]) end
+			return "[" .. table.concat(parts, ",") .. "]"
+		else
+			local parts = {}
+			for k, val in pairs(v) do
+				if type(k) == "string" and val ~= nil then
+					parts[#parts + 1] = escaparString(k) .. ":" .. ui.jsonEncode(val)
+				end
+			end
+			return "{" .. table.concat(parts, ",") .. "}"
+		end
+	end
+	return escaparString(tostring(v))
+end
+
+function ui.jsonUnescape(s)
+	-- combina pares substitutos UTF-16 (\uD800..\uDBFF seguido de \uDC00..\uDFFF)
+	s = s:gsub("\\u([Dd][89AaBb]%x%x)\\u([Dd][CcDdEeFf]%x%x)", function(hi, lo)
+		local h, l = tonumber(hi, 16), tonumber(lo, 16)
+		local cp = 0x10000 + ((h - 0xD800) << 10) + (l - 0xDC00)
+		return utf8.char(cp)
+	end)
+	-- converte \uXXXX avulso (ignora substitutos solitarios)
+	s = s:gsub("\\u(%x%x%x%x)", function(h)
+		local cp = tonumber(h, 16)
+		if cp >= 0xD800 and cp <= 0xDFFF then return "" end
+		return utf8.char(cp)
+	end)
+	return (s:gsub("\\(.)", {
+		b = "\b", f = "\f", n = "\n", r = "\r", t = "\t",
+		['"'] = '"', ['\\'] = '\\', ['/'] = '/',
+	}))
+end
+
+-- parser JSON compacto em Lua puro (evita regex frageis com aspas escapadas e UTF-16)
+function ui.jsonDecode(texto)
+	if type(texto) ~= "string" then return nil end
+	local pos, len = 1, #texto
+	local function pular()
+		local _, fim = texto:find("^[ \t\r\n]*", pos)
+		if fim then pos = fim + 1 end
+	end
+	local parseValor
+	local function parseString()
+		if texto:sub(pos, pos) ~= '"' then return nil end
+		local i = pos + 1
+		local inicio = i
+		while i <= len do
+			local c = texto:sub(i, i)
+			if c == "\\" then
+				i = i + 2
+			elseif c == '"' then
+				local bruto = texto:sub(inicio, i - 1)
+				pos = i + 1
+				return ui.jsonUnescape(bruto)
+			else
+				i = i + 1
+			end
+		end
+		return nil
+	end
+	local function parseArray()
+		pos = pos + 1
+		local arr = {}
+		pular()
+		if texto:sub(pos, pos) == "]" then pos = pos + 1 return arr end
+		while pos <= len do
+			local v, ok = parseValor()
+			if not ok then return nil end
+			arr[#arr + 1] = v
+			pular()
+			local sep = texto:sub(pos, pos)
+			if sep == "]" then pos = pos + 1 return arr end
+			if sep ~= "," then return nil end
+			pos = pos + 1
+		end
+		return nil
+	end
+	local function parseObj()
+		pos = pos + 1
+		local obj = {}
+		pular()
+		if texto:sub(pos, pos) == "}" then pos = pos + 1 return obj end
+		while pos <= len do
+			pular()
+			local k = parseString()
+			if k == nil then return nil end
+			pular()
+			if texto:sub(pos, pos) ~= ":" then return nil end
+			pos = pos + 1
+			local v, ok = parseValor()
+			if not ok then return nil end
+			obj[k] = v
+			pular()
+			local sep = texto:sub(pos, pos)
+			if sep == "}" then pos = pos + 1 return obj end
+			if sep ~= "," then return nil end
+			pos = pos + 1
+		end
+		return nil
+	end
+	parseValor = function()
+		pular()
+		local c = texto:sub(pos, pos)
+		if c == '"' then
+			local s = parseString()
+			return s, s ~= nil
+		elseif c == "{" then
+			local o = parseObj()
+			return o, o ~= nil
+		elseif c == "[" then
+			local a = parseArray()
+			return a, a ~= nil
+		elseif texto:sub(pos, pos + 3) == "true" then
+			pos = pos + 4
+			return true, true
+		elseif texto:sub(pos, pos + 4) == "false" then
+			pos = pos + 5
+			return false, true
+		elseif texto:sub(pos, pos + 3) == "null" then
+			pos = pos + 4
+			return nil, true
+		else
+			local num = texto:match("^-?%d+%.?%d*[eE]?[+-]?%d*", pos)
+			if num and num ~= "" then
+				local n = tonumber(num)
+				if n ~= nil then
+					pos = pos + #num
+					return n, true
+				end
+			end
+			return nil, false
+		end
+	end
+	local val, ok = parseValor()
+	if not ok then return nil end
+	return val
+end
+
+function ui.jsonString(texto, chave)
+	local obj = ui.jsonDecode(texto)
+	if type(obj) == "table" and obj[chave] ~= nil then
+		return tostring(obj[chave])
+	end
+	return nil
+end
+
+function ui.httpHelper(metodo, path, payload, onOk, onErr)
+	local ok, err = pcall(function()
+		local r = Internet.newHTTPRequest(metodo, ui.HELPER_URL .. path)
+		r:setRequestHeader("Accept", "application/json")
+		r:setRequestHeader("X-Firecast-Plus", "1")
+		local corpo = nil
+		if payload ~= nil then
+			r:setRequestHeader("Content-Type", "application/json; charset=utf-8")
+			corpo = (type(payload) == "string") and payload or ui.jsonEncode(payload)
+		end
+		r:addEventListener("onResponse", function()
+			local status = tonumber(r.status) or 0
+			local texto = tostring(r.responseText or "")
+			if onOk ~= nil then pcall(onOk, texto, status) end
+		end)
+		r:addEventListener("onError", function(e)
+			if onErr ~= nil then pcall(onErr, tostring(e or "erro de conexao")) end
+		end)
+		if corpo ~= nil then
+			r:send(corpo)
+		else
+			r:send()
+		end
+	end)
+	if not ok and onErr ~= nil then
+		pcall(onErr, tostring(err))
+	end
+end
+
 function ui.novo(tipo, pai, props)
 	local c = GUI.fromHandle(_obj_newObject(tipo))
 	c:setParent(pai)
@@ -25,8 +283,22 @@ function ui.novo(tipo, pai, props)
 	return c
 end
 
+-- fecha eventual janela anterior com o mesmo nome para nao empilhar duplicatas
+function ui.fecharSeAberta(nome)
+	local anterior = janelasAbertas[nome]
+	if anterior ~= nil then
+		janelasAbertas[nome] = nil
+		pcall(function()
+			if anterior.isObjectAlive ~= false then
+				anterior:close()
+			end
+		end)
+	end
+end
+
 -- devolve a janela e o painel de fundo onde vao os controles
 function ui.janela(nome, titulo, largura, altura)
+	ui.fecharSeAberta(nome)
 	local frm = GUI.fromHandle(_obj_newObject("popupForm"))
 	_gui_assignInitialParentForForm(frm.handle)
 	frm:beginUpdate()
@@ -36,6 +308,12 @@ function ui.janela(nome, titulo, largura, altura)
 	frm:setTitle(titulo)
 	local fundo = ui.novo("rectangle", frm, {align = "client", color = "#1A1A1A", padding = {left = 12, right = 12, top = 10, bottom = 10}})
 	ui.novo("label", fundo, {align = "top", height = 24, text = titulo, fontSize = 16, fontColor = "white"})
+	janelasAbertas[nome] = frm
+	pcall(function()
+		frm:addEventListener("onClose", function()
+			if janelasAbertas[nome] == frm then janelasAbertas[nome] = nil end
+		end)
+	end)
 	return frm, fundo
 end
 

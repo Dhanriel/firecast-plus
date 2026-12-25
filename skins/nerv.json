@@ -31,7 +31,9 @@
   "precompiled/themes/flat/frames/chat/logRichEdit.xml": null,
   "themes/flat/frames/panelStyle/fcplus_painel.png": "nerv/painel.png",
   "themes/flat/frames/panelStyle/panelStyleFrame.xml": "nerv/painel.xml",
-  "precompiled/themes/flat/frames/panelStyle/panelStyleFrame.xml": null
+  "precompiled/themes/flat/frames/panelStyle/panelStyleFrame.xml": null,
+  "themes/flat/frames/panelStyle/leftSideBarWindowPanelStyle.xml": "nerv/sidebar.xml",
+  "precompiled/themes/flat/frames/panelStyle/leftSideBarWindowPanelStyle.xml": null
  },
  "editor": {
   "nome": "NERV",

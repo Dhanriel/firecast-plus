@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<frame width="50" height="50" autoScaleY="true" autoScaleX="true">
+	<import file="../../consts.xml"/>
+	<draw>
+		<!-- gerado pelo Editor de Skins do Firecast Plus -->
+		<rectangle left="0" top="0" right="50" bottom="50" zOrder="-1">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="$(secondary_bkg_color)"/>
+		</rectangle>
+		<rectangle left="0" top="48" right="50" bottom="50" zOrder="0">
+			<anchors left="true" top="false" bottom="true" right="true"/>
+			<fill color="#C8A232" kind="solid" opacity="0.55"/>
+		</rectangle>
+	</draw>
+</frame>

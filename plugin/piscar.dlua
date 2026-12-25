@@ -5,93 +5,213 @@ local ChatInfo = require("chatinfo.dlua")
 local novo = UI.novo
 
 -- Escolhe por mesa e por aba quem faz o icone piscar. Com o "Piscar" nativo desligado,
--- o plugin pede ao ajudante (Firecast Plus.pyw) para piscar so quando a mesa E a aba permitem.
+-- o plugin pede ao ajudante (HTTP local) para piscar so quando a mesa E a aba permitem.
 local piscar = {}
 
+local MAX_GRUPOS = 15
 local cfg = NDB.load("piscar.xml")
 local regras, ordem = {}, {} -- chave -> {pisca=bool, nome=string}; ordem guarda a sequencia da janela
 local ultimoPedido = 0
+local entrouEm = {} -- codigo da mesa -> os.time() para ignorar historico logo ao entrar
 
-local function carregar()
-	for linha in string.gmatch(tostring(cfg.dados or ""), "[^\n]+") do
-		local chave, valor, nome = linha:match("^(.-)\t([01])\t(.*)$")
-		if chave ~= nil then
-			regras[chave] = {pisca = valor == "1", nome = nome}
-			ordem[#ordem + 1] = chave
+local function ehChaveGrupo(chave)
+	return chave:match("^a|[^|]+|group:") ~= nil or chave:match("^a|[^|]+|groupPvtOnRoom:") ~= nil
+end
+
+local function ehChaveLegadaQuebrada(chave)
+	return chave:match("|pvtOnRoom:nil:nil:nil:nil$") ~= nil or chave:match("|direct:nil:nil:nil:nil$") ~= nil
+end
+
+local function podarGrupos()
+	local gruposAtivos = {}
+	for i = #ordem, 1, -1 do
+		local c = ordem[i]
+		local r = regras[c]
+		if r ~= nil and ehChaveGrupo(c) and r.pisca then
+			gruposAtivos[#gruposAtivos + 1] = c
 		end
 	end
+	local remover = {}
+	for i = MAX_GRUPOS + 1, #gruposAtivos do
+		remover[gruposAtivos[i]] = true
+	end
+	if next(remover) == nil then return false end
+	local novaOrdem = {}
+	for _, c in ipairs(ordem) do
+		if remover[c] then
+			regras[c] = nil
+		else
+			novaOrdem[#novaOrdem + 1] = c
+		end
+	end
+	ordem = novaOrdem
+	return true
 end
 
 local function salvar()
 	local t = {}
 	for _, chave in ipairs(ordem) do
 		local r = regras[chave]
-		t[#t + 1] = chave .. "\t" .. (r.pisca and "1" or "0") .. "\t" .. r.nome:gsub("[\t\n]", " ")
+		if r ~= nil then
+			t[#t + 1] = chave .. "\t" .. (r.pisca and "1" or "0") .. "\t" .. r.nome:gsub("[\t\n]", " ")
+		end
 	end
 	cfg.dados = table.concat(t, "\n")
 end
 
+local function carregar()
+	regras, ordem = {}, {}
+	local alterou = false
+	for linha in string.gmatch(tostring(cfg.dados or ""), "[^\n]+") do
+		local chave, valor, nome = linha:match("^(.-)\t([01])\t(.*)$")
+		if chave ~= nil then
+			if ehChaveLegadaQuebrada(chave) then
+				alterou = true
+			elseif regras[chave] == nil then
+				regras[chave] = {pisca = valor == "1", nome = nome}
+				ordem[#ordem + 1] = chave
+			end
+		end
+	end
+	if podarGrupos() then alterou = true end
+	if alterou then salvar() end
+end
+
 -- registra a mesa/aba na primeira vez que aparece (pisca por padrao) e devolve a regra
-local function regra(chave, nome)
+local function regra(chave, nome, ehGrupo)
 	local r = regras[chave]
 	if r == nil then
 		r = {pisca = true, nome = nome}
 		regras[chave] = r
 		ordem[#ordem + 1] = chave
+		if ehGrupo then podarGrupos() end
 		salvar()
-	elseif r.nome ~= nome then
-		r.nome = nome -- a mesa pode ter mudado de nome
+	elseif r.nome ~= nome and nome ~= "" then
+		r.nome = nome -- a mesa ou participantes podem ter mudado de nome
 		salvar()
 	end
 	return r
 end
 
+local function removerRegra(chave)
+	if regras[chave] == nil then return end
+	regras[chave] = nil
+	local nova = {}
+	for _, c in ipairs(ordem) do
+		if c ~= chave then nova[#nova + 1] = c end
+	end
+	ordem = nova
+	salvar()
+end
+
+local function limparGruposIntactos()
+	local nova = {}
+	local removeu = 0
+	for _, c in ipairs(ordem) do
+		local r = regras[c]
+		if r ~= nil and ehChaveGrupo(c) and r.pisca then
+			regras[c] = nil
+			removeu = removeu + 1
+		else
+			nova[#nova + 1] = c
+		end
+	end
+	ordem = nova
+	if removeu > 0 then salvar() end
+	return removeu
+end
+
+local function registrarMesasAbertas()
+	local ok, mesas = pcall(Firecast.getMesas)
+	if not ok or type(mesas) ~= "table" then return end
+	for _, m in ipairs(mesas) do
+		if m ~= nil and m.codigoInterno ~= nil then
+			local mc = tostring(m.codigoInterno)
+			local mn = tostring(m.nome or "Mesa"):gsub("%[§[^%]]*%]", "")
+			regra("m|" .. mc, mn, false)
+		end
+	end
+end
+
 carregar()
+
+Firecast.Messaging.listen("MesaJoined", function(message)
+	if message.me and message.room ~= nil then
+		entrouEm[tostring(message.room.codigoInterno)] = os.time()
+	end
+end)
 
 Firecast.Messaging.listen("ChatMessage", function(message)
 	if ChatInfo.souEu(message) then return end
 	local mesaChave, mesaNome = ChatInfo.mesa(message)
-	local abaChave, abaNome = ChatInfo.aba(message)
-	local rMesa = regra("m|" .. mesaChave, mesaNome)
-	local rAba = regra("a|" .. mesaChave .. "|" .. abaChave, abaNome)
-	if not (rMesa.pisca and rAba.pisca) then return end
 	local agora = os.time()
+	if entrouEm[mesaChave] ~= nil and agora - entrouEm[mesaChave] < 2 then return end -- ignora historico ao entrar
+	local abaChave, abaNome, ehGrupo = ChatInfo.aba(message)
+	local rMesa = regra("m|" .. mesaChave, mesaNome, false)
+	local rAba = regra("a|" .. mesaChave .. "|" .. abaChave, abaNome, ehGrupo)
+	if not (rMesa.pisca and rAba.pisca) then return end
 	if agora == ultimoPedido then return end
 	ultimoPedido = agora
-	UI.escrever("piscar.txt", tostring(agora))
+	UI.httpHelper("POST", "/piscar", nil)
 end)
 
 local function construir()
-	local frm, fundo = UI.janela("frmFCPlusPiscar", "Piscar na barra de tarefas", 380, 460)
+	registrarMesasAbertas()
+	local frm, fundo = UI.janela("frmFCPlusPiscar", "Piscar na barra de tarefas", 400, 480)
 	novo("label", fundo, {align = "top", height = 48, wordWrap = true, fontColor = "#BBBBBB", fontSize = 11,
 		text = "Desligue o \"Piscar\" nas Configurações > Notificações do Firecast e abra pelo atalho Firecast Plus. " ..
-		       "Mesas e abas aparecem aqui quando chega a primeira mensagem nelas."})
+		       "Mesas abertas aparecem aqui automaticamente; abas surgem na primeira mensagem."})
+
+	local rodape = novo("layout", fundo, {align = "bottom", height = 32, margins = {top = 6}})
+	local status = novo("label", rodape, {align = "client", fontColor = "#BBBBBB", fontSize = 11})
+	local btnLimpar = novo("button", rodape, {align = "right", width = 120, text = "Limpar grupos"})
 
 	local caixa = novo("scrollBox", fundo, {align = "client", margins = {top = 8}})
-	local function linha(chave, recuo)
-		local r = regras[chave]
-		local cb = novo("checkBox", caixa, {align = "top", height = 26, text = r.nome, checked = r.pisca,
-			fontColor = "white", margins = {left = recuo}})
-		cb:addEventListener("onChange", function()
-			r.pisca = cb.checked == true
-			salvar()
-		end)
-	end
+	local controles = {}
 
-	-- cada mesa e logo abaixo as abas dela
-	for _, chave in ipairs(ordem) do
-		local mesa = chave:match("^m|(.*)$")
-		if mesa ~= nil then
-			linha(chave, 0)
-			for _, c in ipairs(ordem) do
-				if c:sub(1, #mesa + 3) == "a|" .. mesa .. "|" then linha(c, 24) end
+	local function redesenhar()
+		for _, c in ipairs(controles) do pcall(function() c:destroy() end) end
+		controles = {}
+		local function linha(chave, recuo)
+			local r = regras[chave]
+			if r == nil then return end
+			local l = novo("layout", caixa, {align = "top", height = 26, margins = {bottom = 2}})
+			local btnX = novo("button", l, {align = "right", width = 26, text = "×"})
+			local cb = novo("checkBox", l, {align = "client", text = r.nome, checked = r.pisca,
+				fontColor = "white", margins = {left = recuo}})
+			cb:addEventListener("onChange", function()
+				r.pisca = cb.checked == true
+				salvar()
+			end)
+			btnX:addEventListener("onClick", function()
+				removerRegra(chave)
+				setTimeout(redesenhar, 1)
+			end)
+			controles[#controles + 1] = l
+		end
+
+		for _, chave in ipairs(ordem) do
+			local mesa = chave:match("^m|(.*)$")
+			if mesa ~= nil then
+				linha(chave, 0)
+				for _, c in ipairs(ordem) do
+					if c:sub(1, #mesa + 3) == "a|" .. mesa .. "|" then linha(c, 22) end
+				end
 			end
 		end
-	end
-	if #ordem == 0 then
-		novo("label", caixa, {align = "top", height = 24, text = "Nenhuma mensagem recebida ainda.", fontColor = "#BBBBBB"})
+		if #controles == 0 then
+			local vazio = novo("label", caixa, {align = "top", height = 24, text = "Nenhuma mesa ou mensagem registrada ainda.", fontColor = "#BBBBBB"})
+			controles[#controles + 1] = vazio
+		end
 	end
 
+	btnLimpar:addEventListener("onClick", function()
+		local n = limparGruposIntactos()
+		status.text = n > 0 and (n .. " grupo(s) removido(s).") or "Nenhum grupo para limpar."
+		redesenhar()
+	end)
+
+	redesenhar()
 	frm:endUpdate()
 	return frm
 end

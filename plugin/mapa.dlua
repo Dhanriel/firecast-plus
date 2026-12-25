@@ -1,0 +1,357 @@
+require("firecast.lua")
+require("scene.lua")
+local UI = require("ui.dlua")
+local novo = UI.novo
+
+-- Scene 3: marcadores visuais de condicao nos tokens e areas de efeito (AoE) rapidas.
+local mapa = {}
+
+local MSG = "fcplus.mapa"
+local PREFIXO_COND = "fcplusCond_"
+
+mapa.CONDICOES = {
+	{id = "fogo", nome = "Em chamas", sigla = "F", cor = "#FF5722"},
+	{id = "veneno", nome = "Envenenado", sigla = "V", cor = "#66BB6A"},
+	{id = "escudo", nome = "Escudo / Buff", sigla = "E", cor = "#42A5F5"},
+	{id = "atordoado", nome = "Atordoado", sigla = "A", cor = "#FFCA28"},
+	{id = "sangrando", nome = "Sangrando", sigla = "S", cor = "#E53935"},
+	{id = "caido", nome = "Caído", sigla = "C", cor = "#8D6E63"},
+	{id = "invisivel", nome = "Invisível", sigla = "I", cor = "#B39DDB"},
+	{id = "marcado", nome = "Marcado", sigla = "M", cor = "#EC407A"},
+}
+
+local ouvintes = {}
+local cliquePendente = {}
+
+local function login(s)
+	return string.lower(tostring(s or ""))
+end
+
+local function escrever(scene, texto)
+	local mesa = Firecast.getMesaDe(scene)
+	if mesa ~= nil and mesa.activeChat ~= nil then mesa.activeChat:escrever(texto) end
+end
+
+local function acharCondicao(id)
+	for _, c in ipairs(mapa.CONDICOES) do
+		if c.id == id then return c end
+	end
+end
+
+local function limparCondicoes(token)
+	for _ = 1, 20 do
+		local achou = false
+		for _, c in ipairs(mapa.CONDICOES) do
+			local op1 = token.canvas:findByName(PREFIXO_COND .. c.id)
+			if op1 ~= nil then op1:delete(); achou = true end
+			local op2 = token.canvas:findByName(PREFIXO_COND .. c.id .. "_t")
+			if op2 ~= nil then op2:delete(); achou = true end
+		end
+		if not achou then break end
+	end
+end
+
+local function pathCirculo(cx, cy, r)
+	return string.format("M %.1f %.1f A %.1f %.1f 0 1 0 %.1f %.1f A %.1f %.1f 0 1 0 %.1f %.1f Z",
+		cx - r, cy, r, r, cx + r, cy, r, r, cx - r, cy)
+end
+
+-- gera pathData SVG para formas AoE centradas na origem (em unidades de mundo)
+function mapa.pathAoE(forma, tamanhoCelulas, cellSize, rotacaoGraus)
+	local cs = tonumber(cellSize) or 70
+	local tam = math.max(1, math.min(20, tonumber(tamanhoCelulas) or 3))
+	local L = tam * cs
+	local rad = math.rad(tonumber(rotacaoGraus) or 0)
+	local cos_a, sin_a = math.cos(rad), math.sin(rad)
+	local function rot(x, y)
+		return x * cos_a - y * sin_a, x * sin_a + y * cos_a
+	end
+
+	if forma == "quadrado" then
+		local h = L / 2
+		local p = {{-h, -h}, {h, -h}, {h, h}, {-h, h}}
+		local pts = {}
+		for _, v in ipairs(p) do
+			local rx, ry = rot(v[1], v[2])
+			pts[#pts + 1] = string.format("%.1f %.1f", rx, ry)
+		end
+		return "M " .. table.concat(pts, " L ") .. " Z"
+	elseif forma == "cone" then
+		local x1, y1 = rot(L, -L * 0.5)
+		local x2, y2 = rot(L, L * 0.5)
+		return string.format("M 0 0 L %.1f %.1f L %.1f %.1f Z", x1, y1, x2, y2)
+	elseif forma == "linha" then
+		local w = cs * 0.5
+		local p = {{0, -w}, {L, -w}, {L, w}, {0, w}}
+		local pts = {}
+		for _, v in ipairs(p) do
+			local rx, ry = rot(v[1], v[2])
+			pts[#pts + 1] = string.format("%.1f %.1f", rx, ry)
+		end
+		return "M " .. table.concat(pts, " L ") .. " Z"
+	end
+	-- padrao: circulo de raio L (ou diametro = L * 2)
+	return pathCirculo(0, 0, L)
+end
+
+function mapa.lerCondicoes(token)
+	local raw = tostring((token and token.userData and token.userData.fcplusCondicoes) or "")
+	local set = {}
+	for id in raw:gmatch("[^,]+") do set[id] = true end
+	return set
+end
+
+function mapa.aplicarCondicoes(scene, token, listaIds)
+	limparCondicoes(token)
+	local ids = {}
+	local img = token.image
+	local w = img.width or token.width or 70
+	local h = img.height or token.height or 70
+	local x0 = img.x or 0
+	local y0 = img.y or 0
+	local raio = math.max(8, math.min(14, w * 0.16))
+	local idx = 0
+	for _, id in ipairs(listaIds or {}) do
+		local c = acharCondicao(id)
+		if c ~= nil then
+			ids[#ids + 1] = c.id
+			local col = idx % 4
+			local row = math.floor(idx / 4)
+			local bx = x0 + raio + col * (raio * 2 + 2)
+			local by = (row == 0) and (y0 + raio) or (y0 + h - raio)
+			local p = token.canvas:addPath()
+			p.name = PREFIXO_COND .. c.id
+			p.pathData = pathCirculo(bx, by, raio)
+			p.color = c.cor
+			p.strokeColor = "#111111"
+			p.strokeSize = 2
+			p.outOfOrderMode = "afterOwnerLayer"
+			local tx = token.canvas:addText()
+			tx.name = PREFIXO_COND .. c.id .. "_t"
+			tx.text = c.sigla
+			tx.color = "#FFFFFF"
+			tx.x = bx - raio
+			tx.y = by - raio
+			tx.width = raio * 2
+			tx.height = raio * 2
+			tx.horzTextAlign = "center"
+			tx.vertTextAlign = "center"
+			tx.outOfOrderMode = "afterOwnerLayer"
+			idx = idx + 1
+		end
+	end
+	token.userData.fcplusCondicoes = table.concat(ids, ",")
+	pcall(function() scene:sendDelayedUpdates() end)
+end
+
+function mapa.criarAoE(scene, forma, tamanho, cor, opacidade, rotacao, x, y, dono)
+	local cs = (scene.grid and scene.grid.cellSize) or 70
+	local ok, item = pcall(function() return scene.items:addUserDrawing("tokens") end)
+	if not ok or item == nil then
+		item = scene.items:addUserDrawing("objects")
+	end
+	if item == nil then return nil end
+	local hex = UI.corHex(cor, "#FF5722")
+	local pathData = mapa.pathAoE(forma, tamanho, cs, rotacao)
+	local op = item.canvas:addPath()
+	op.name = "fcplusAoE"
+	op.pathData = pathData
+	op.color = hex
+	op.opacity = tonumber(opacidade) or 0.35
+	op.strokeColor = hex
+	op.strokeSize = 3
+	item.userData.fcplusAoEDono = login(dono)
+	pcall(function() item:setCenter(x, y, false) end)
+	pcall(function() scene:sendDelayedUpdates() end)
+	return item
+end
+
+local function removerAoEsDe(scene, dono)
+	local n = 0
+	for i = #scene.items, 1, -1 do
+		local it = scene.items[i]
+		if it ~= nil and it.userData ~= nil and it.userData.fcplusAoEDono ~= nil then
+			if dono == nil or login(it.userData.fcplusAoEDono) == login(dono) then
+				pcall(function() it:delete() end)
+				n = n + 1
+			end
+		end
+	end
+	pcall(function() scene:sendDelayedUpdates() end)
+	return n
+end
+
+local function cancelarClique(scene)
+	local p = cliquePendente[scene]
+	if p == nil then return end
+	cliquePendente[scene] = nil
+	pcall(function()
+		if scene.isObjectAlive ~= false and p.listenerId ~= nil and type(scene.viewport.removeEventListener) == "function" then
+			scene.viewport:removeEventListener(p.listenerId)
+		end
+	end)
+end
+
+local function armarCliqueAoE(scene, params)
+	cancelarClique(scene)
+	local reg = {}
+	local function aoClicar(event)
+		if cliquePendente[scene] ~= reg then return end
+		cancelarClique(scene)
+		if event ~= nil and (event.button == "right" or event.button == 2) then
+			escrever(scene, "Posicionamento de área de efeito cancelado.")
+			return
+		end
+		local x, y = scene.viewport:screenToWorld(event.x, event.y)
+		local mesa = Firecast.getMesaDe(scene)
+		local eu = mesa ~= nil and mesa.meuJogador or nil
+		local dono = eu ~= nil and eu.login or scene.currentUserID
+		if scene.isGM then
+			mapa.criarAoE(scene, params.forma, params.tamanho, params.cor, params.opacidade, params.rotacao, x, y, dono)
+		else
+			scene:broadcastMessage(MSG, {
+				acao = "aoe", userID = scene.currentUserID, x = x, y = y, params = params,
+			}, false)
+		end
+	end
+	if type(scene.viewport.addEventListener) == "function" then
+		reg.listenerId = scene.viewport:addEventListener("onMouseUp", aoClicar)
+		cliquePendente[scene] = reg
+		escrever(scene, "Clique no mapa para posicionar a área de efeito (botão direito cancela).")
+		setTimeout(function()
+			if cliquePendente[scene] == reg then cancelarClique(scene) end
+		end, 60000)
+	end
+end
+
+local function abrirCondicoes(scene)
+	local sel = scene.items:getSelection() or {}
+	local token = nil
+	for _, it in ipairs(sel) do
+		if it.objectType == "token" then token = it break end
+	end
+	if token == nil then
+		escrever(scene, "Selecione um token no mapa antes de abrir Condições.")
+		return
+	end
+	local mesa = Firecast.getMesaDe(scene)
+	local eu = mesa ~= nil and mesa.meuJogador or nil
+	local meuLogin = eu ~= nil and login(eu.login) or ""
+	if not scene.isGM and not (token.isMine == true or login(token.ownerUserID) == meuLogin or login(token.userData and token.userData.fcplusDono) == meuLogin) then
+		escrever(scene, "Você só pode marcar condições no seu próprio token.")
+		return
+	end
+	local atuais = mapa.lerCondicoes(token)
+	local frm, fundo = UI.janela("frmFCPlusCond", "Condições no token", 300, 340)
+	local cbs = {}
+	local caixa = novo("scrollBox", fundo, {align = "client", margins = {top = 6}})
+	for _, c in ipairs(mapa.CONDICOES) do
+		cbs[c.id] = novo("checkBox", caixa, {align = "top", height = 24, text = "[" .. c.sigla .. "] " .. c.nome,
+			checked = atuais[c.id] == true, fontColor = "white"})
+	end
+	local botoes = novo("layout", fundo, {align = "bottom", height = 34, margins = {top = 6}})
+	local btnLimpar = novo("button", botoes, {align = "left", width = 100, text = "Limpar"})
+	local btnAplicar = novo("button", botoes, {align = "right", width = 120, text = "Aplicar"})
+
+	local function enviar(listaIds)
+		if scene.isGM then
+			mapa.aplicarCondicoes(scene, token, listaIds)
+		else
+			pcall(mapa.aplicarCondicoes, scene, token, listaIds)
+			local x, y = token:getCenter()
+			scene:broadcastMessage(MSG, {acao = "cond", userID = scene.currentUserID, tokenID = token.objectID, x = x, y = y, ids = listaIds}, false)
+		end
+	end
+	btnLimpar:addEventListener("onClick", function()
+		enviar({})
+		pcall(function() frm:close() end)
+	end)
+	btnAplicar:addEventListener("onClick", function()
+		local listaIds = {}
+		for _, c in ipairs(mapa.CONDICOES) do
+			if cbs[c.id].checked then listaIds[#listaIds + 1] = c.id end
+		end
+		enviar(listaIds)
+		pcall(function() frm:close() end)
+	end)
+	frm:endUpdate()
+	frm:show()
+end
+
+local function abrirAoE(scene)
+	local frm, fundo = UI.janela("frmFCPlusAoE", "Área de efeito (AoE)", 320, 320)
+	local function linha(rotulo)
+		local l = novo("layout", fundo, {align = "top", height = 30, margins = {top = 4}})
+		novo("label", l, {align = "left", width = 95, text = rotulo, fontColor = "white"})
+		return l
+	end
+	local cbForma = novo("comboBox", linha("Forma"), {align = "client",
+		items = {"Círculo", "Cone", "Linha", "Quadrado"},
+		values = {"circulo", "cone", "linha", "quadrado"}, value = "circulo"})
+	local edtTam = novo("edit", linha("Tam. (células)"), {align = "client", text = "3"})
+	local cbCor = novo("colorComboBox", linha("Cor"), {align = "client", useAlpha = false, color = "#FF5722"})
+	local edtRot = novo("edit", linha("Rotação (°)"), {align = "client", text = "0"})
+	local cbOp = novo("comboBox", linha("Opacidade"), {align = "client",
+		items = {"20%", "35%", "50%", "70%"}, values = {"0.2", "0.35", "0.5", "0.7"}, value = "0.35"})
+
+	local botoes = novo("layout", fundo, {align = "bottom", height = 34, margins = {top = 8}})
+	local btnLimpar = novo("button", botoes, {align = "left", width = 120, text = "Limpar AoEs"})
+	local btnColocar = novo("button", botoes, {align = "right", width = 140, text = "Clicar no mapa"})
+
+	btnLimpar:addEventListener("onClick", function()
+		if scene.isGM then
+			local n = removerAoEsDe(scene, nil)
+			escrever(scene, n > 0 and (n .. " área(s) removida(s).") or "Nenhuma área para remover.")
+		else
+			scene:broadcastMessage(MSG, {acao = "aoe_limpar", userID = scene.currentUserID}, false)
+		end
+		pcall(function() frm:close() end)
+	end)
+	btnColocar:addEventListener("onClick", function()
+		armarCliqueAoE(scene, {
+			forma = tostring(cbForma.value or "circulo"),
+			tamanho = math.max(1, math.min(20, tonumber(edtTam.text) or 3)),
+			cor = UI.corHex(cbCor.color, "#FF5722"),
+			opacidade = tonumber(cbOp.value) or 0.35,
+			rotacao = tonumber(edtRot.text) or 0,
+		})
+		pcall(function() frm:close() end)
+	end)
+	frm:endUpdate()
+	frm:show()
+end
+
+SceneLib.registerPlugin(function(scene)
+	scene.viewport:setupToolCategory("FCPlus", "Firecast Plus", 60)
+	scene.viewport:addToolButton("FCPlus", "Condições no token", "/icons/condicao.png", 4, {}, function()
+		abrirCondicoes(scene)
+	end)
+	scene.viewport:addToolButton("FCPlus", "Área de efeito (AoE)", "/icons/aoe.png", 5, {}, function()
+		abrirAoE(scene)
+	end)
+
+	ouvintes[scene] = scene:newBroadcastListener(MSG, function(sender, _, msg)
+		if not scene.isGM or type(msg) ~= "table" then return end
+		local mesa = Firecast.getMesaDe(scene)
+		local jogador = mesa ~= nil and mesa:findJogador(sender) or nil
+		if jogador == nil or jogador.isEspectador then return end
+		if login(msg.userID) ~= login(jogador.login) then return end
+		if msg.acao == "cond" and type(msg.ids) == "table" and type(msg.x) == "number" and type(msg.y) == "number" then
+			local lista = scene.items:enumAtPoint(msg.x, msg.y, "tokens") or {}
+			for i = #lista, 1, -1 do
+				local t = lista[i]
+				if t ~= nil and t.objectType == "token" and (login(t.ownerUserID) == login(jogador.login) or login(t.userData and t.userData.fcplusDono) == login(jogador.login)) then
+					mapa.aplicarCondicoes(scene, t, msg.ids)
+					break
+				end
+			end
+		elseif msg.acao == "aoe" and type(msg.params) == "table" and type(msg.x) == "number" and type(msg.y) == "number" then
+			local p = msg.params
+			mapa.criarAoE(scene, p.forma, p.tamanho, p.cor, p.opacidade, p.rotacao, msg.x, msg.y, jogador.login)
+		elseif msg.acao == "aoe_limpar" then
+			removerAoEsDe(scene, jogador.login)
+		end
+	end)
+end)
+
+return mapa

@@ -13,9 +13,29 @@ local SOM = "/sons/highlight.mp3" -- o mesmo som de mencao do Firecast
 local cfg = NDB.load("palavras.xml")
 local ultimoBeep = 0
 local avisouErroSom = false
+local entrouEm = {} -- codigo da mesa -> os.time(), para ignorar historico ao entrar
 
 local function normalizar(s)
-	return string.lower(Utils.removerAcentos(tostring(s or "")))
+	local limpo = tostring(s or ""):gsub("%[§[^%]]*%]", "")
+	return string.lower(Utils.removerAcentos(limpo))
+end
+
+local function contemPalavra(alvo, termo, inteira)
+	if termo == "" then return false end
+	if not inteira then
+		return string.find(alvo, termo, 1, true) ~= nil
+	end
+	local inicio = 1
+	while true do
+		local a, b = string.find(alvo, termo, inicio, true)
+		if a == nil then return false end
+		local antes = (a > 1) and alvo:sub(a - 1, a - 1) or ""
+		local depois = (b < #alvo) and alvo:sub(b + 1, b + 1) or ""
+		if not antes:match("[%w_]") and not depois:match("[%w_]") then
+			return true
+		end
+		inicio = a + 1
+	end
 end
 
 function palavras.lista()
@@ -48,35 +68,50 @@ function palavras.remover(p)
 	salvar(t)
 end
 
--- devolve a primeira palavra da lista contida no texto (sem diferenciar maiusculas/acentos)
+-- devolve a primeira palavra da lista contida no texto (sem diferenciar maiusculas/acentos/Talemark)
 function palavras.achar(texto)
 	local alvo = normalizar(texto)
+	local inteira = cfg.palavraInteira == true
 	for _, p in ipairs(palavras.lista()) do
-		if string.find(alvo, normalizar(p), 1, true) then return p end
+		if contemPalavra(alvo, normalizar(p), inteira) then return p end
 	end
 end
 
-function palavras.tocar(chat)
+function palavras.tocar(chat, forcar)
 	local agora = os.time()
-	if agora - ultimoBeep < 2 then return end -- uma rajada de mensagens toca um beep so
+	if not forcar and agora - ultimoBeep < 2 then return end -- rajada de palavras toca um beep so
 	ultimoBeep = agora
 	Audio.play(SOM, 1.0):onError(function(err)
 		if not avisouErroSom and chat ~= nil then
 			avisouErroSom = true
-			chat:escrever("Nao consegui tocar o beep: " .. tostring(err))
+			pcall(function() chat:escrever("Nao consegui tocar o beep: " .. tostring(err)) end)
 		end
 	end)
 end
 
+Firecast.Messaging.listen("MesaJoined", function(message)
+	if message.me and message.room ~= nil then
+		entrouEm[tostring(message.room.codigoInterno)] = os.time()
+	end
+end)
+
 Firecast.Messaging.listen("ChatMessage", function(message)
 	if ChatInfo.souEu(message) then return end
-	if palavras.achar(message.content) then palavras.tocar(message.chat) end
+	if message.room ~= nil then
+		local mc = tostring(message.room.codigoInterno)
+		if entrouEm[mc] ~= nil and os.time() - entrouEm[mc] < 2 then return end -- ignora historico ao entrar
+	end
+	if palavras.achar(message.content) then palavras.tocar(message.chat, false) end
 end)
 
 local function construir()
-	local frm, fundo = UI.janela("frmFCPlusPalavras", "Beep por palavra", 320, 380)
+	local frm, fundo = UI.janela("frmFCPlusPalavras", "Beep por palavra", 320, 410)
 	novo("label", fundo, {align = "top", height = 34, wordWrap = true, fontColor = "#BBBBBB", fontSize = 11,
-		text = "Toca um beep quando alguém escrever uma destas palavras (maiúsculas não importam)."})
+		text = "Toca um beep quando alguém escrever uma destas palavras (maiúsculas, acentos e cores são ignorados)."})
+
+	local cbInteira = novo("checkBox", fundo, {align = "top", height = 24, text = "Só palavra inteira",
+		checked = cfg.palavraInteira == true, fontColor = "white", margins = {top = 2}})
+	cbInteira:addEventListener("onChange", function() cfg.palavraInteira = cbInteira.checked == true end)
 
 	local linha = novo("layout", fundo, {align = "top", height = 32, margins = {top = 6}})
 	local btnAdd = novo("button", linha, {align = "right", width = 90, text = "Adicionar"})
@@ -86,7 +121,7 @@ local function construir()
 	local linhas = {}
 
 	local function redesenhar()
-		for _, l in ipairs(linhas) do l:destroy() end
+		for _, l in ipairs(linhas) do pcall(function() l:destroy() end) end
 		linhas = {}
 		for _, p in ipairs(palavras.lista()) do
 			local l = novo("layout", caixa, {align = "top", height = 28, margins = {bottom = 2}})

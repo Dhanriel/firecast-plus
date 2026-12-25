@@ -15,7 +15,7 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $
 if not exist "%APPDATA%\Firecast\Plugins" mkdir "%APPDATA%\Firecast\Plugins"
 rem o download nao leva arquivos do Firecast: o instalar.ps1 completa o plugin com o SDK e o som do Firecast deste PC
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0instalar.ps1" -Base "dist\momotoro.firecast.plus.rpk" -Destino "%APPDATA%\Firecast\Plugins\momotoro.firecast.plus.rpk" >nul || (
-  echo Falha ao montar o plugin. O Firecast 8 esta instalado neste PC?
+  echo Falha ao montar o plugin. Confira a mensagem acima e se o Firecast 8 esta instalado neste PC.
   pause & exit /b 1
 )
 echo Plugin instalado. Abra o Firecast e digite /fc numa mesa.
@@ -26,7 +26,11 @@ if errorlevel 2 goto fim
 rem "python" pode ser so o atalho da Microsoft Store, que nao roda nada: testa de verdade
 set "PY="
 python -c "import sys" >nul 2>nul && set "PY=python"
-if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
+if not defined PY (
+  for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+    if exist "%%~D\python.exe" set "PY=%%~D\python.exe"
+  )
+)
 if defined PY goto atalho
 echo O Python 3 nao esta instalado neste PC.
 choice /C SN /M "Baixar e instalar o Python 3.12 agora (python.org, uns 25 MB, so para o seu usuario)"
@@ -43,9 +47,11 @@ echo Instalando o Python, pode levar um minuto...
   goto fim
 )
 del "%TEMP%\python-3.12.10-amd64.exe" >nul 2>nul
-set "PY=%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
-if not exist "%PY%" (
-  echo O Python foi instalado, mas nao achei %PY%. Rode este instalador de novo.
+for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+  if exist "%%~D\python.exe" set "PY=%%~D\python.exe"
+)
+if not defined PY (
+  echo O Python foi instalado, mas nao achei o python.exe em %LOCALAPPDATA%\Programs\Python. Rode este instalador de novo.
   goto fim
 )
 :atalho

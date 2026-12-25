@@ -1,7 +1,12 @@
 {
  "nome": "Cyberpunk",
- "base": {"destaque": "#C5003C", "fundo": "#000000", "texto": "#B8F6ED"},
+ "base": {
+  "destaque": "#C5003C",
+  "fundo": "#000000",
+  "texto": "#B8F6ED"
+ },
  "fonte": "Bahnschrift",
+ "tamanho_chat": 14,
  "cores": {
   "alt1_card_color": "#880425",
   "alt2_card_color": "#C5003C",
@@ -23,5 +28,22 @@
   "themes/flat/frames/chat/fcplus_chat.png": "cyberpunk/chat.png",
   "themes/flat/frames/chat/logRichEdit.xml": "cyberpunk/logRichEdit.xml",
   "precompiled/themes/flat/frames/chat/logRichEdit.xml": null
+ },
+ "editor": {
+  "nome": "Cyberpunk",
+  "destaque": "#C5003C",
+  "fundo": "#000000",
+  "texto": "#B8F6ED",
+  "secundaria": "#55EAD4",
+  "realce": "#F3E600",
+  "fonte": "Bahnschrift",
+  "tamanho_chat": 14,
+  "login": "cyberpunk/login1.jpg",
+  "chat": "cyberpunk/chat.png",
+  "ajuste": "repetir",
+  "intensidade": 100,
+  "painel": "",
+  "forca_painel": 20,
+  "marca": ""
  }
 }

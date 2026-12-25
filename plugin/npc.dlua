@@ -1,0 +1,150 @@
+require("firecast.lua")
+require("ndb.lua")
+local UI = require("ui.dlua")
+local novo = UI.novo
+
+-- Troca rapida de personificacao / NPCs da mesa (/npc).
+local npc = {}
+
+local cfg = NDB.load("npc.xml")
+
+local function aparar(s)
+	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function chave(mesaId)
+	return "l_" .. tostring(mesaId or "global")
+end
+
+function npc.lista(mesaId)
+	local t = {}
+	for linha in tostring(cfg[chave(mesaId)] or ""):gmatch("[^\r\n]+") do
+		local nome, avatar = linha:match("^([^\t]+)\t?(.*)$")
+		if nome ~= nil and nome ~= "" then
+			t[#t + 1] = {nome = nome, avatar = avatar or ""}
+		end
+	end
+	return t
+end
+
+local function salvar(mesaId, t)
+	local linhas = {}
+	for _, it in ipairs(t) do
+		local nm = tostring(it.nome or ""):gsub("[\t\r\n]+", " ")
+		local av = tostring(it.avatar or ""):gsub("[\t\r\n]+", " ")
+		if nm ~= "" then linhas[#linhas + 1] = nm .. "\t" .. av end
+	end
+	cfg[chave(mesaId)] = table.concat(linhas, "\n")
+end
+
+function npc.adicionar(mesaId, nome, avatar)
+	nome = aparar(nome)
+	avatar = aparar(avatar)
+	if nome == "" then return false end
+	local t = npc.lista(mesaId)
+	local alvo = string.lower(nome)
+	for _, it in ipairs(t) do
+		if string.lower(it.nome) == alvo then
+			it.nome, it.avatar = nome, avatar
+			salvar(mesaId, t)
+			return true
+		end
+	end
+	t[#t + 1] = {nome = nome, avatar = avatar}
+	salvar(mesaId, t)
+	return true
+end
+
+function npc.remover(mesaId, nome)
+	local alvo = string.lower(aparar(nome))
+	local t = {}
+	for _, it in ipairs(npc.lista(mesaId)) do
+		if string.lower(it.nome) ~= alvo then t[#t + 1] = it end
+	end
+	salvar(mesaId, t)
+end
+
+function npc.abrir(mesa)
+	if mesa == nil then return end
+	local chat = mesa.activeChat or mesa.chat
+	local mesaId = tostring(mesa.codigoInterno or "")
+	local frm, fundo = UI.janela("frmFCPlusNPC", "NPCs e Personificação", 390, 470)
+
+	local topo = novo("layout", fundo, {align = "top", height = 30, margins = {top = 4}})
+	local btnNenhum = novo("button", topo, {align = "left", width = 120, text = "Ninguém"})
+	local btnNarrador = novo("button", topo, {align = "left", width = 120, margins = {left = 6}, text = "Narrador"})
+	btnNenhum:addEventListener("onClick", function()
+		if chat ~= nil then pcall(function() chat:setImpersonation({mode = "none"}) end) end
+	end)
+	btnNarrador:addEventListener("onClick", function()
+		if chat ~= nil then pcall(function() chat:setImpersonation({mode = "narrator"}) end) end
+	end)
+
+	local lAdd1 = novo("layout", fundo, {align = "top", height = 28, margins = {top = 6}})
+	novo("label", lAdd1, {align = "left", width = 68, text = "Nome", fontColor = "white"})
+	local edtNome = novo("edit", lAdd1, {align = "client"})
+
+	local lAdd2 = novo("layout", fundo, {align = "top", height = 28, margins = {top = 4}})
+	novo("label", lAdd2, {align = "left", width = 68, text = "Avatar", fontColor = "white"})
+	local btnAdd = novo("button", lAdd2, {align = "right", width = 88, text = "Salvar"})
+	local edtAvatar = novo("edit", lAdd2, {align = "client", margins = {right = 6}})
+
+	local rodape = novo("layout", fundo, {align = "bottom", height = 30, margins = {top = 6}})
+	local btnFalar = novo("button", rodape, {align = "right", width = 100, text = "Enviar fala"})
+	local edtFala = novo("edit", rodape, {align = "client", margins = {right = 6}})
+
+	local status = novo("label", fundo, {align = "bottom", height = 20, fontSize = 11, fontColor = "#BBBBBB"})
+	local caixa = novo("scrollBox", fundo, {align = "client", margins = {top = 8}})
+	local linhasUI = {}
+
+	local function redesenhar()
+		for _, c in ipairs(linhasUI) do pcall(function() c:destroy() end) end
+		linhasUI = {}
+		local lista = npc.lista(mesaId)
+		if #lista == 0 then
+			linhasUI[1] = novo("label", caixa, {align = "top", height = 24, text = "Nenhum NPC salvo nesta mesa.", fontColor = "#BBBBBB"})
+			return
+		end
+		for _, it in ipairs(lista) do
+			local l = novo("layout", caixa, {align = "top", height = 28, margins = {bottom = 2}})
+			local btnX = novo("button", l, {align = "right", width = 26, text = "×"})
+			local btnUsar = novo("button", l, {align = "right", width = 92, margins = {right = 4}, text = "Falar como"})
+			novo("label", l, {align = "client", text = it.nome, fontColor = "white"})
+			btnUsar:addEventListener("onClick", function()
+				edtNome.text, edtAvatar.text = it.nome, it.avatar
+				if chat ~= nil then
+					pcall(function() chat:setImpersonation({mode = "custom", name = it.nome, avatar = it.avatar}) end)
+					status.text = "Personificando: " .. it.nome
+				end
+			end)
+			btnX:addEventListener("onClick", function()
+				npc.remover(mesaId, it.nome)
+				setTimeout(redesenhar, 1)
+			end)
+			linhasUI[#linhasUI + 1] = l
+		end
+	end
+
+	btnAdd:addEventListener("onClick", function()
+		if npc.adicionar(mesaId, edtNome.text, edtAvatar.text) then
+			status.text = "NPC salvo: " .. aparar(edtNome.text)
+			redesenhar()
+		end
+	end)
+	btnFalar:addEventListener("onClick", function()
+		local nm = aparar(edtNome.text)
+		local msg = aparar(edtFala.text)
+		if nm == "" or msg == "" or chat == nil then
+			status.text = "Informe o nome do NPC e a fala."
+			return
+		end
+		pcall(function() chat:enviarMensagemNPC(nm, msg) end)
+		edtFala.text = ""
+	end)
+
+	redesenhar()
+	frm:endUpdate()
+	frm:show()
+end
+
+return npc

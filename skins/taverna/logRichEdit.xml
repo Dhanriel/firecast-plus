@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<frame width="302" height="270"  >
+	<import file="../../consts.xml"/>
+	<padding left="6" top="6" bottom="6" right="6"/>
+	<draw>
+		<!-- gerado pelo Editor de Skins do Firecast Plus -->
+		<image left="0" top="0" right="302" bottom="270" zOrder="-20" overflowX="tile" overflowY="tile">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<source url="fcplus_chat.png" left="0" top="0" right="256" bottom="256"/>
+		</image>
+		<image left="0" top="0" right="302" bottom="270" zOrder="-19" overflowX="center" overflowY="center">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<source url="fcplus_marca.png" left="0" top="0" right="400" bottom="400"/>
+		</image>
+		<rectangle left="0" top="0" right="302" bottom="270" xradius="0" yradius="0" zOrder="-15">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="#1A1410" kind="solid" opacity="0.1"/>
+		</rectangle>
+		<rectangle left="1" top="1" right="301" bottom="269" xradius="0" yradius="0" zOrder="-10">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<stroke color="#E0A952" size="1" opacity="0.75"/>
+		</rectangle>
+	</draw>
+</frame>

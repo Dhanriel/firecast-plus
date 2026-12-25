@@ -1,0 +1,146 @@
+require("firecast.lua")
+require("ndb.lua")
+require("audio.lua")
+require("dialogs.lua")
+require("fireDrive.lua")
+require("system.lua")
+local UI = require("ui.dlua")
+local novo = UI.novo
+
+-- Soundboard rapido (/som): toca efeitos locais ou URLs hospedadas no FireDrive.
+local som = {}
+
+local cfg = NDB.load("som.xml")
+if cfg.dados == nil then cfg.dados = "Destaque\t/sons/highlight.mp3" end
+
+local function aparar(s)
+	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+function som.lista()
+	local t = {}
+	for linha in tostring(cfg.dados or ""):gmatch("[^\r\n]+") do
+		local nome, url = linha:match("^([^\t]+)\t(.+)$")
+		if nome ~= nil and url ~= nil then t[#t + 1] = {nome = nome, url = url} end
+	end
+	return t
+end
+
+local function salvar(t)
+	local linhas = {}
+	for _, it in ipairs(t) do
+		local nm = tostring(it.nome or ""):gsub("[\t\r\n]+", " ")
+		local ur = tostring(it.url or ""):gsub("[\t\r\n]+", "")
+		if nm ~= "" and ur ~= "" then linhas[#linhas + 1] = nm .. "\t" .. ur end
+	end
+	cfg.dados = table.concat(linhas, "\n")
+end
+
+function som.adicionar(nome, url)
+	nome, url = aparar(nome), aparar(url)
+	if nome == "" or url == "" then return false end
+	local t = som.lista()
+	t[#t + 1] = {nome = nome, url = url}
+	salvar(t)
+	return true
+end
+
+function som.remover(idx)
+	local t = som.lista()
+	table.remove(t, idx)
+	salvar(t)
+end
+
+function som.abrir()
+	local frm, fundo = UI.janela("frmFCPlusSom", "Soundboard rápido", 400, 460)
+
+	local lVol = novo("layout", fundo, {align = "top", height = 28, margins = {top = 4}})
+	novo("label", lVol, {align = "left", width = 68, text = "Volume", fontColor = "white"})
+	local cbVol = novo("comboBox", lVol, {align = "left", width = 90, items = {"25%", "50%", "75%", "100%"},
+		values = {"0.25", "0.5", "0.75", "1.0"}, value = tostring(cfg.vol or "0.75")})
+	cbVol:addEventListener("onChange", function() cfg.vol = cbVol.value end)
+	local btnUpload = novo("button", lVol, {align = "right", width = 160, text = "Enviar pro FireDrive"})
+
+	local l1 = novo("layout", fundo, {align = "top", height = 28, margins = {top = 6}})
+	novo("label", l1, {align = "left", width = 68, text = "Nome", fontColor = "white"})
+	local edtNome = novo("edit", l1, {align = "client"})
+
+	local l2 = novo("layout", fundo, {align = "top", height = 28, margins = {top = 4}})
+	novo("label", l2, {align = "left", width = 68, text = "URL", fontColor = "white"})
+	local btnAdd = novo("button", l2, {align = "right", width = 88, text = "Adicionar"})
+	local edtUrl = novo("edit", l2, {align = "client", margins = {right = 6}})
+
+	local status = novo("label", fundo, {align = "bottom", height = 22, fontSize = 11, fontColor = "#BBBBBB"})
+	local caixa = novo("scrollBox", fundo, {align = "client", margins = {top = 8}})
+	local linhasUI = {}
+
+	local function redesenhar()
+		for _, c in ipairs(linhasUI) do pcall(function() c:destroy() end) end
+		linhasUI = {}
+		local lista = som.lista()
+		if #lista == 0 then
+			linhasUI[1] = novo("label", caixa, {align = "top", height = 24, text = "Nenhum som adicionado.", fontColor = "#BBBBBB"})
+			return
+		end
+		for idx, it in ipairs(lista) do
+			local l = novo("layout", caixa, {align = "top", height = 28, margins = {bottom = 2}})
+			local btnX = novo("button", l, {align = "right", width = 26, text = "×"})
+			local btnLink = novo("button", l, {align = "right", width = 54, margins = {right = 4}, text = "Link"})
+			local btnPlay = novo("button", l, {align = "right", width = 68, margins = {right = 4}, text = "▶ Tocar"})
+			novo("label", l, {align = "client", text = it.nome, fontColor = "white"})
+			btnPlay:addEventListener("onClick", function()
+				local vol = tonumber(cbVol.value) or 0.75
+				local ok, handle = pcall(Audio.play, it.url, vol)
+				if ok and handle ~= nil and type(handle.onError) == "function" then
+					handle:onError(function(err) status.text = "Erro ao tocar: " .. tostring(err) end)
+				end
+				status.text = "Tocando: " .. it.nome
+			end)
+			btnLink:addEventListener("onClick", function()
+				pcall(System.setClipboardText, it.url)
+				status.text = "URL copiada."
+			end)
+			btnX:addEventListener("onClick", function()
+				som.remover(idx)
+				setTimeout(redesenhar, 1)
+			end)
+			linhasUI[#linhasUI + 1] = l
+		end
+	end
+
+	btnAdd:addEventListener("onClick", function()
+		if som.adicionar(edtNome.text, edtUrl.text) then
+			edtNome.text, edtUrl.text = "", ""
+			status.text = "Som adicionado."
+			redesenhar()
+		else
+			status.text = "Preencha nome e URL."
+		end
+	end)
+	btnUpload:addEventListener("onClick", function()
+		pcall(function()
+			Dialogs.openFile("Escolha um áudio", "audio/*", false, function(files)
+				local f = files and files[1]
+				if f == nil then return end
+				local nomeArq = tostring(f.name or "som.mp3"):gsub("[^%w%._%-]", "_")
+				status.text = "Enviando para o FireDrive..."
+				FireDrive.uploadFile("/fcplus_som_" .. tostring(os.time()) .. "_" .. nomeArq, f.stream,
+					function(item)
+						local nm = aparar(edtNome.text)
+						if nm == "" then nm = nomeArq end
+						som.adicionar(nm, item.url)
+						edtNome.text = ""
+						status.text = "Som enviado e adicionado!"
+						redesenhar()
+					end, nil,
+					function(motivo) status.text = "FireDrive recusou: " .. tostring(motivo) end)
+			end)
+		end)
+	end)
+
+	redesenhar()
+	frm:endUpdate()
+	frm:show()
+end
+
+return som

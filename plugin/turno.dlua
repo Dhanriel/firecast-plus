@@ -5,12 +5,12 @@ local ChatInfo = require("chatinfo.dlua")
 local Palavras = require("palavras.dlua")
 local novo = UI.novo
 
--- Rastreador de turno: o mestre monta a ordem e avanca; o anuncio vai no chat da mesa (todos veem)
--- e o plugin do jogador da vez toca o beep. So vale anuncio vindo de um mestre.
+-- Rastreador de turno com rodadas e condicoes com contagem regressiva.
+-- O anuncio no chat continua estritamente "Vez de: Nome".
 local turno = {}
 
 local ANUNCIO = "Vez de: "
-local cfg = NDB.load("turno.xml") -- por mesa: o<codigo> = ordem (uma por linha), i<codigo> = indice atual
+local cfg = NDB.load("turno.xml") -- por mesa: o<codigo>, i<codigo>, r<codigo>, c<codigo>
 
 local function linhas(texto)
 	local t = {}
@@ -22,18 +22,71 @@ local function linhas(texto)
 end
 
 local function normalizar(s)
-	return string.lower(tostring(s or ""):gsub("%[§[^%]]*%]", ""))
+	local limpo = tostring(s or ""):gsub("%[§[^%]]*%]", "")
+	return string.lower((limpo:gsub("^%s+", ""):gsub("%s+$", "")))
 end
 
--- o nome anunciado e de quem le? (nick sem cores ou login, sem diferenciar maiusculas)
 function turno.ehMeu(nome, nick, login)
 	nome = normalizar(nome)
 	return nome ~= "" and (nome == normalizar(nick) or nome == normalizar(login))
 end
 
--- nome de quem tem a vez, se o texto for um anuncio "Vez de: Nome" (cores do Talemark ignoradas)
 function turno.nomeAnunciado(texto)
-	return (tostring(texto or ""):gsub("%[§[^%]]*%]", "")):match("^" .. ANUNCIO .. "(.+)$")
+	local limpo = tostring(texto or ""):gsub("%[§[^%]]*%]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+	local nome = limpo:match("^" .. ANUNCIO .. "(.+)$")
+	if nome ~= nil then return (nome:gsub("^%s+", ""):gsub("%s+$", "")) end
+end
+
+-- condicoes: lista de {nome, condicao, rodadas} (rodadas = 0 significa permanente)
+function turno.lerCondicoes(raw)
+	local lista = {}
+	for l in tostring(raw or ""):gmatch("[^\r\n]+") do
+		local nome, cond, rod = l:match("^([^\t]+)\t([^\t]+)\t(%d+)$")
+		if nome ~= nil and cond ~= nil then
+			lista[#lista + 1] = {nome = nome, condicao = cond, rodadas = tonumber(rod) or 0}
+		end
+	end
+	return lista
+end
+
+function turno.serializarCondicoes(lista)
+	local out = {}
+	for _, c in ipairs(lista or {}) do
+		local nm = tostring(c.nome or ""):gsub("[\t\r\n]+", " ")
+		local cd = tostring(c.condicao or ""):gsub("[\t\r\n]+", " ")
+		local rd = math.max(0, math.floor(tonumber(c.rodadas) or 0))
+		if nm ~= "" and cd ~= "" then
+			out[#out + 1] = nm .. "\t" .. cd .. "\t" .. rd
+		end
+	end
+	return table.concat(out, "\n")
+end
+
+-- decrementa condicoes temporarias do personagem cujo turno comeca; devolve (listaAtualizada, expiradas)
+function turno.avancarCondicoes(lista, nomeAtual)
+	local alvo = normalizar(nomeAtual)
+	local ficam, expiradas = {}, {}
+	for _, c in ipairs(lista or {}) do
+		if normalizar(c.nome) == alvo and (c.rodadas or 0) > 0 then
+			local nova = c.rodadas - 1
+			if nova <= 0 then
+				expiradas[#expiradas + 1] = c
+			else
+				ficam[#ficam + 1] = {nome = c.nome, condicao = c.condicao, rodadas = nova}
+			end
+		else
+			ficam[#ficam + 1] = c
+		end
+	end
+	return ficam, expiradas
+end
+
+local function nomesDosJogadores(mesa)
+	local nomes = {}
+	for _, j in ipairs(mesa.jogadores or {}) do
+		if not j.isMestre and not j.isEspectador then nomes[#nomes + 1] = ChatInfo.nick(j) end
+	end
+	return table.concat(nomes, "\n")
 end
 
 Firecast.Messaging.listen("ChatMessage", function(message)
@@ -42,8 +95,8 @@ Firecast.Messaging.listen("ChatMessage", function(message)
 	local nome = turno.nomeAnunciado(message.content)
 	local eu = mesa.meuJogador
 	if nome == nil or eu == nil or not turno.ehMeu(nome, ChatInfo.nick(eu), eu.login) then return end
-	Palavras.tocar(message.chat)
-	if message.chat ~= nil then message.chat:escrever("[§B]>>> É A SUA VEZ! <<<[§R]") end
+	Palavras.tocar(message.chat, true)
+	if message.chat ~= nil then pcall(function() message.chat:escrever("[§B]>>> É A SUA VEZ! <<<[§R]") end) end
 end)
 
 function turno.abrir(mesa)
@@ -54,39 +107,124 @@ function turno.abrir(mesa)
 		return
 	end
 	local codigo = tostring(mesa.codigoInterno)
-	if cfg["o" .. codigo] == nil then -- primeira vez: sugere os jogadores da mesa
-		local nomes = {}
-		for _, j in ipairs(mesa.jogadores or {}) do
-			if not j.isMestre and not j.isEspectador then nomes[#nomes + 1] = ChatInfo.nick(j) end
-		end
-		cfg["o" .. codigo] = table.concat(nomes, "\n")
+	if cfg["o" .. codigo] == nil then
+		cfg["o" .. codigo] = nomesDosJogadores(mesa)
 	end
 
-	local frm, fundo = UI.janela("frmFCPlusTurno", "Ordem de turnos", 300, 420)
-	novo("label", fundo, {align = "top", height = 30, wordWrap = true, fontColor = "#BBBBBB", fontSize = 11,
+	local frm, fundo = UI.janela("frmFCPlusTurno", "Ordem de turnos", 380, 520)
+	novo("label", fundo, {align = "top", height = 28, wordWrap = true, fontColor = "#BBBBBB", fontSize = 11,
 		text = "Um nome por linha, na ordem de iniciativa (nick ou login)."})
 	local atual = novo("label", fundo, {align = "top", height = 24, fontColor = "white"})
+	local lblConds = novo("label", fundo, {align = "top", height = 34, wordWrap = true, fontColor = "#F5C451", fontSize = 11})
+
+	local lCond = novo("layout", fundo, {align = "bottom", height = 28, margins = {top = 4}})
+	local edtCond = novo("edit", lCond, {align = "client", margins = {right = 4}})
+	local edtRod = novo("edit", lCond, {align = "right", width = 44, text = "0", margins = {right = 4}})
+	local btnAddCond = novo("button", lCond, {align = "right", width = 92, text = "+ Condição"})
+
+	local lCond2 = novo("layout", fundo, {align = "bottom", height = 26, margins = {top = 2}})
+	novo("label", lCond2, {align = "client", fontColor = "#BBBBBB", fontSize = 10, text = "Condição p/ o atual (rodadas; 0 = permanente)"})
+	local btnLimparCond = novo("button", lCond2, {align = "right", width = 118, text = "Limpar do atual"})
+
+	local extras = novo("layout", fundo, {align = "bottom", height = 30, margins = {top = 4}})
+	local btnPuxar = novo("button", extras, {align = "left", width = 140, text = "Puxar jogadores"})
+	local btnZerar = novo("button", extras, {align = "right", width = 120, text = "Recomeçar"})
+
 	local botoes = novo("layout", fundo, {align = "bottom", height = 34, margins = {top = 6}})
-	local btnProx = novo("button", botoes, {align = "right", width = 120, text = "Próximo turno"})
-	local btnZerar = novo("button", botoes, {align = "left", width = 110, text = "Recomeçar"})
+	local btnAnt = novo("button", botoes, {align = "left", width = 110, text = "Anterior"})
+	local btnProx = novo("button", botoes, {align = "right", width = 130, text = "Próximo turno"})
+
 	local ordem = novo("textEditor", fundo, {align = "client", text = cfg["o" .. codigo]})
 
-	local function mostrar()
+	local function personagemAtual()
 		local t = linhas(cfg["o" .. codigo])
 		local i = tonumber(cfg["i" .. codigo] or 0) or 0
-		atual.text = (t[i] ~= nil) and ("Vez de: " .. t[i]) or "Nenhum turno anunciado ainda."
+		return t[i], t, i
 	end
+
+	local function mostrar()
+		local nomeAt, _, _ = personagemAtual()
+		local r = tonumber(cfg["r" .. codigo] or 1) or 1
+		if nomeAt ~= nil then
+			atual.text = "Rodada " .. r .. " — Vez de: " .. nomeAt
+			local conds = turno.lerCondicoes(cfg["c" .. codigo])
+			local doAtual = {}
+			for _, c in ipairs(conds) do
+				if normalizar(c.nome) == normalizar(nomeAt) then
+					doAtual[#doAtual + 1] = c.condicao .. (c.rodadas > 0 and (" (" .. c.rodadas .. "r)") or " (∞)")
+				end
+			end
+			lblConds.text = #doAtual > 0 and ("Condições: " .. table.concat(doAtual, ", ")) or "Sem condições no turno atual."
+		else
+			atual.text = "Nenhum turno anunciado ainda."
+			lblConds.text = ""
+		end
+	end
+
 	ordem:addEventListener("onChange", function() cfg["o" .. codigo] = ordem.text end)
+	btnPuxar:addEventListener("onClick", function()
+		local novoTexto = nomesDosJogadores(mesa)
+		cfg["o" .. codigo] = novoTexto
+		ordem.text = novoTexto
+		mostrar()
+	end)
+	btnAddCond:addEventListener("onClick", function()
+		local nomeAt = personagemAtual()
+		local cd = tostring(edtCond.text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if nomeAt == nil or cd == "" then return end
+		local rd = math.max(0, math.floor(tonumber(edtRod.text) or 0))
+		local conds = turno.lerCondicoes(cfg["c" .. codigo])
+		conds[#conds + 1] = {nome = nomeAt, condicao = cd, rodadas = rd}
+		cfg["c" .. codigo] = turno.serializarCondicoes(conds)
+		edtCond.text = ""
+		mostrar()
+	end)
+	btnLimparCond:addEventListener("onClick", function()
+		local nomeAt = personagemAtual()
+		if nomeAt == nil then return end
+		local ficam = {}
+		for _, c in ipairs(turno.lerCondicoes(cfg["c" .. codigo])) do
+			if normalizar(c.nome) ~= normalizar(nomeAt) then ficam[#ficam + 1] = c end
+		end
+		cfg["c" .. codigo] = turno.serializarCondicoes(ficam)
+		mostrar()
+	end)
 	btnProx:addEventListener("onClick", function()
 		local t = linhas(ordem.text)
 		if #t == 0 then return end
-		local i = ((tonumber(cfg["i" .. codigo] or 0) or 0) % #t) + 1
-		cfg["o" .. codigo], cfg["i" .. codigo] = ordem.text, i
+		local iAtual = tonumber(cfg["i" .. codigo] or 0) or 0
+		local r = tonumber(cfg["r" .. codigo] or 1) or 1
+		if iAtual >= #t then r = r + 1 end
+		local i = (iAtual % #t) + 1
+		cfg["o" .. codigo], cfg["i" .. codigo], cfg["r" .. codigo] = ordem.text, i, r
+		local conds, exp = turno.avancarCondicoes(turno.lerCondicoes(cfg["c" .. codigo]), t[i])
+		cfg["c" .. codigo] = turno.serializarCondicoes(conds)
+		if chat ~= nil then
+			chat:enviarMensagem(ANUNCIO .. t[i])
+			for _, ex in ipairs(exp) do
+				pcall(function() chat:escrever("Condição encerrada em " .. ex.nome .. ": " .. ex.condicao) end)
+			end
+		end
+		mostrar()
+	end)
+	btnAnt:addEventListener("onClick", function()
+		local t = linhas(ordem.text)
+		if #t == 0 then return end
+		local iAtual = tonumber(cfg["i" .. codigo] or 0) or 0
+		local r = tonumber(cfg["r" .. codigo] or 1) or 1
+		local i
+		if iAtual <= 1 then
+			i = #t
+			if iAtual == 1 and r > 1 then r = r - 1 end
+		else
+			i = iAtual - 1
+		end
+		cfg["o" .. codigo], cfg["i" .. codigo], cfg["r" .. codigo] = ordem.text, i, r
 		if chat ~= nil then chat:enviarMensagem(ANUNCIO .. t[i]) end
 		mostrar()
 	end)
 	btnZerar:addEventListener("onClick", function()
-		cfg["i" .. codigo] = 0
+		cfg["i" .. codigo], cfg["r" .. codigo] = 0, 1
 		mostrar()
 	end)
 	mostrar()
@@ -95,8 +233,10 @@ function turno.abrir(mesa)
 end
 
 assert(turno.ehMeu("zerakhiel", "Zerakhiel", "x") and turno.ehMeu("[§K24]Zera[§K27]khiel", "Zerakhiel", "x"))
+assert(turno.ehMeu("  Zerakhiel  ", "Zerakhiel", "x"))
 assert(turno.ehMeu("Login1", "Outro", "login1") and not turno.ehMeu("", "", "") and not turno.ehMeu("Lila", "Lyra", "lyra"))
 assert(turno.nomeAnunciado("[§B]Vez de: Lila[§R]") == "Lila" and turno.nomeAnunciado("vez de Lila") == nil)
+assert(turno.nomeAnunciado("Vez de: Lila   ") == "Lila")
 assert(#linhas("  A \n\nB\r\n C ") == 3 and linhas("  A \n")[1] == "A")
 
 return turno

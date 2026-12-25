@@ -1,0 +1,144 @@
+require("firecast.lua")
+require("ndb.lua")
+local UI = require("ui.dlua")
+local novo = UI.novo
+
+-- Modelos de mensagem / falas prontas (/modelos).
+local modelos = {}
+
+local cfg = NDB.load("modelos.xml")
+
+local function aparar(s)
+	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function esc(s)
+	return (tostring(s or ""):gsub("\\", "\\\\"):gsub("\r", ""):gsub("\n", "\\n"):gsub("\t", " "))
+end
+
+local function unesc(s)
+	return (tostring(s or ""):gsub("\\(.)", function(c)
+		if c == "n" then return "\n" end
+		return c
+	end))
+end
+
+function modelos.lista()
+	local t = {}
+	for linha in tostring(cfg.dados or ""):gmatch("[^\r\n]+") do
+		local titulo, modo, texto = linha:match("^([^\t]+)\t([^\t]+)\t(.*)$")
+		if titulo ~= nil and texto ~= nil then
+			t[#t + 1] = {titulo = titulo, modo = modo, texto = unesc(texto)}
+		end
+	end
+	return t
+end
+
+local function salvar(t)
+	local linhas = {}
+	for _, it in ipairs(t) do
+		linhas[#linhas + 1] = esc(it.titulo) .. "\t" .. tostring(it.modo or "msg") .. "\t" .. esc(it.texto)
+	end
+	cfg.dados = table.concat(linhas, "\n")
+end
+
+function modelos.adicionar(titulo, modo, texto)
+	titulo = aparar(titulo)
+	texto = aparar(texto)
+	if titulo == "" or texto == "" then return false end
+	if modo ~= "acao" and modo ~= "narracao" then modo = "msg" end
+	local t = modelos.lista()
+	local alvo = string.lower(titulo)
+	for _, it in ipairs(t) do
+		if string.lower(it.titulo) == alvo then
+			it.titulo, it.modo, it.texto = titulo, modo, texto
+			salvar(t)
+			return true
+		end
+	end
+	t[#t + 1] = {titulo = titulo, modo = modo, texto = texto}
+	salvar(t)
+	return true
+end
+
+function modelos.remover(titulo)
+	local alvo = string.lower(aparar(titulo))
+	local t = {}
+	for _, it in ipairs(modelos.lista()) do
+		if string.lower(it.titulo) ~= alvo then t[#t + 1] = it end
+	end
+	salvar(t)
+end
+
+local function enviar(chat, it)
+	if chat == nil or it == nil then return end
+	if it.modo == "acao" then
+		pcall(function() chat:enviarAcao(it.texto) end)
+	elseif it.modo == "narracao" then
+		pcall(function() chat:enviarNarracao(it.texto) end)
+	else
+		pcall(function() chat:enviarMensagem(it.texto) end)
+	end
+end
+
+function modelos.abrir(mesa)
+	if mesa == nil then return end
+	local chat = mesa.activeChat or mesa.chat
+	local frm, fundo = UI.janela("frmFCPlusModelos", "Modelos de mensagem", 400, 480)
+
+	local l1 = novo("layout", fundo, {align = "top", height = 28, margins = {top = 4}})
+	novo("label", l1, {align = "left", width = 62, text = "Título", fontColor = "white"})
+	local cbModo = novo("comboBox", l1, {align = "right", width = 100, items = {"Mensagem", "Ação", "Narração"},
+		values = {"msg", "acao", "narracao"}, value = "msg"})
+	local edtTitulo = novo("edit", l1, {align = "client", margins = {right = 6}})
+
+	local edtTexto = novo("textEditor", fundo, {align = "top", height = 74, margins = {top = 4}})
+	local lAdd = novo("layout", fundo, {align = "top", height = 28, margins = {top = 4}})
+	local btnAdd = novo("button", lAdd, {align = "right", width = 120, text = "Salvar modelo"})
+	local status = novo("label", lAdd, {align = "client", fontSize = 11, fontColor = "#BBBBBB"})
+
+	local caixa = novo("scrollBox", fundo, {align = "client", margins = {top = 8}})
+	local linhasUI = {}
+
+	local function redesenhar()
+		for _, c in ipairs(linhasUI) do pcall(function() c:destroy() end) end
+		linhasUI = {}
+		local lista = modelos.lista()
+		if #lista == 0 then
+			linhasUI[1] = novo("label", caixa, {align = "top", height = 24, text = "Nenhum modelo salvo ainda.", fontColor = "#BBBBBB"})
+			return
+		end
+		for _, it in ipairs(lista) do
+			local l = novo("layout", caixa, {align = "top", height = 28, margins = {bottom = 2}})
+			local btnX = novo("button", l, {align = "right", width = 26, text = "×"})
+			local btnEnv = novo("button", l, {align = "right", width = 72, margins = {right = 4}, text = "Enviar"})
+			local rot = (it.modo == "acao" and "[A] " or it.modo == "narracao" and "[N] " or "") .. it.titulo
+			novo("label", l, {align = "client", text = rot, fontColor = "white"})
+			btnEnv:addEventListener("onClick", function()
+				enviar(chat, it)
+				status.text = "Enviado: " .. it.titulo
+			end)
+			btnX:addEventListener("onClick", function()
+				modelos.remover(it.titulo)
+				setTimeout(redesenhar, 1)
+			end)
+			linhasUI[#linhasUI + 1] = l
+		end
+	end
+
+	btnAdd:addEventListener("onClick", function()
+		if modelos.adicionar(edtTitulo.text, cbModo.value, edtTexto.text) then
+			status.text = "Modelo salvo."
+			edtTitulo.text, edtTexto.text = "", ""
+			redesenhar()
+		else
+			status.text = "Preencha título e texto."
+		end
+	end)
+
+	redesenhar()
+	frm:endUpdate()
+	frm:show()
+end
+
+return modelos

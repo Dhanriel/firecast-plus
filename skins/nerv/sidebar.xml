@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<frame width="50" height="50" autoScaleX="true" autoScaleY="true">
+	<import file="../../consts.xml"/>
+	<draw>
+		<!-- gerado pelo Editor de Skins do Firecast Plus -->
+		<rectangle left="0" top="0" right="50" bottom="50" xradius="0" yradius="0" zOrder="-25">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="#09090B" kind="solid"/>
+		</rectangle>
+		<image left="0" top="0" right="50" bottom="50" zOrder="-20" overflowX="tile" overflowY="tile">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<source url="fcplus_painel.png" left="0" top="0" right="224" bottom="192"/>
+		</image>
+		<rectangle left="0" top="0" right="50" bottom="50" xradius="0" yradius="0" zOrder="-15">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="#09090B" kind="solid" opacity="0.8"/>
+		</rectangle>
+	</draw>
+</frame>

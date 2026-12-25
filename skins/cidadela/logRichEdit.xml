@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<frame width="302" height="270"  >
+	<import file="../../consts.xml"/>
+	<padding left="10" top="10" bottom="10" right="10"/>
+	<draw>
+		<!-- gerado pelo Editor de Skins do Firecast Plus -->
+		<image left="0" top="0" right="302" bottom="270" zOrder="-20" overflowX="tile" overflowY="tile">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<source url="fcplus_chat.png" left="0" top="0" right="256" bottom="256"/>
+		</image>
+		<image left="0" top="0" right="302" bottom="270" zOrder="-19" overflowX="center" overflowY="center">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<source url="fcplus_marca.png" left="0" top="0" right="420" bottom="420"/>
+		</image>
+		<rectangle left="0" top="0" right="302" bottom="270" xradius="0" yradius="0" zOrder="-15">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="#111318" kind="solid" opacity="0.1"/>
+		</rectangle>
+		<rectangle left="1" top="1" right="301" bottom="269" xradius="0" yradius="0" zOrder="-10">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<stroke color="#D4AF37" size="2" opacity="0.85"/>
+		</rectangle>
+		<rectangle left="5" top="5" right="297" bottom="265" xradius="0" yradius="0" zOrder="-10">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<stroke color="#D4AF37" size="1" opacity="0.35"/>
+		</rectangle>
+		<rectangle left="0" top="0" right="12" bottom="3" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="true" top="true" bottom="false" right="false"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.95"/>
+		</rectangle>
+		<rectangle left="0" top="0" right="3" bottom="12" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="true" top="true" bottom="false" right="false"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.95"/>
+		</rectangle>
+		<rectangle left="290" top="0" right="302" bottom="3" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="false" top="true" bottom="false" right="true"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.95"/>
+		</rectangle>
+		<rectangle left="299" top="0" right="302" bottom="12" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="false" top="true" bottom="false" right="true"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.95"/>
+		</rectangle>
+		<rectangle left="0" top="267" right="12" bottom="270" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="true" top="false" bottom="true" right="false"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.95"/>
+		</rectangle>
+		<rectangle left="0" top="258" right="3" bottom="270" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="true" top="false" bottom="true" right="false"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.95"/>
+		</rectangle>
+		<rectangle left="290" top="267" right="302" bottom="270" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="false" top="false" bottom="true" right="true"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.95"/>
+		</rectangle>
+		<rectangle left="299" top="258" right="302" bottom="270" xradius="0" yradius="0" zOrder="-9">
+			<anchors left="false" top="false" bottom="true" right="true"/>
+			<fill color="#D4AF37" kind="solid" opacity="0.95"/>
+		</rectangle>
+	</draw>
+</frame>

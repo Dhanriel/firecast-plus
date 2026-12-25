@@ -1,0 +1,248 @@
+require("firecast.lua")
+require("ndb.lua")
+local UI = require("ui.dlua")
+local ChatInfo = require("chatinfo.dlua")
+local novo = UI.novo
+
+-- Auto-Nick: quando o personagem ativo (personagemPrincipal) muda na mesa,
+-- troca automaticamente o nick (/nick) e/ou a personificacao do chat usando o vinculo salvo.
+local autonick = {}
+
+local cfg = NDB.load("autonick.xml")
+if cfg.ativo == nil then cfg.ativo = true end
+if cfg.mudarNick == nil then cfg.mudarNick = true end
+if cfg.personificar == nil then cfg.personificar = false end
+if cfg.usarNomeFicha == nil then cfg.usarNomeFicha = true end
+
+local ultimoCharPorMesa = {}
+
+local function aparar(s)
+	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function limpar(s)
+	return (tostring(s or ""):gsub("%[§[^%]]*%]", ""))
+end
+
+function autonick.chave(mesaId, charId)
+	return tostring(mesaId or "") .. "_" .. tostring(charId or "")
+end
+
+function autonick.salvarVinculo(mesaId, charId, nick, avatar)
+	local k = autonick.chave(mesaId, charId)
+	nick = aparar(nick)
+	avatar = aparar(avatar)
+	if nick == "" and avatar == "" then
+		cfg["n_" .. k] = nil
+		cfg["a_" .. k] = nil
+		return false
+	end
+	cfg["n_" .. k] = nick ~= "" and nick or nil
+	cfg["a_" .. k] = avatar ~= "" and avatar or nil
+	return true
+end
+
+function autonick.removerVinculo(mesaId, charId)
+	local k = autonick.chave(mesaId, charId)
+	cfg["n_" .. k] = nil
+	cfg["a_" .. k] = nil
+end
+
+function autonick.lerVinculo(mesaId, charId)
+	local k = autonick.chave(mesaId, charId)
+	return tostring(cfg["n_" .. k] or ""), tostring(cfg["a_" .. k] or "")
+end
+
+function autonick.resolverNick(mesaId, charId, nomeFicha)
+	local salvo = aparar(cfg["n_" .. autonick.chave(mesaId, charId)])
+	if salvo ~= "" then return salvo end
+	if cfg.usarNomeFicha ~= false then
+		local nf = aparar(limpar(nomeFicha))
+		if nf ~= "" then return nf end
+	end
+	return nil
+end
+
+function autonick.processarMesa(mesa, forcar)
+	if mesa == nil or (not forcar and cfg.ativo == false) then return false end
+	local eu = mesa.meuJogador
+	local chat = mesa.chat or mesa.activeChat
+	if eu == nil or chat == nil then return false end
+	local mesaId = tostring(mesa.codigoInterno or "")
+	local charId = tonumber(eu.personagemPrincipal) or 0
+	if charId <= 0 then
+		ultimoCharPorMesa[mesaId] = 0
+		return false
+	end
+	if not forcar and ultimoCharPorMesa[mesaId] == charId then return false end
+	ultimoCharPorMesa[mesaId] = charId
+
+	local ok, bibItem = pcall(function() return mesa:findBibliotecaItem(charId) end)
+	local nomeFicha = (ok and bibItem ~= nil) and tostring(bibItem.nome or "") or ""
+	local avatarFicha = (ok and bibItem ~= nil and bibItem.avatar ~= nil) and tostring(bibItem.avatar) or ""
+	local _, avatarSalvo = autonick.lerVinculo(mesaId, charId)
+	local alvo = autonick.resolverNick(mesaId, charId, nomeFicha)
+	if alvo == nil or alvo == "" then return false end
+
+	local mudou = false
+	local nickAtual = aparar(tostring(eu.nick or ""))
+	if cfg.mudarNick ~= false and nickAtual ~= alvo and limpar(nickAtual) ~= limpar(alvo) then
+		local okEnv = pcall(function() chat:enviarMensagem("/nick " .. alvo) end)
+		if okEnv then mudou = true end
+	elseif cfg.mudarNick ~= false and nickAtual ~= alvo and alvo:find("%[§") then
+		local okEnv = pcall(function() chat:enviarMensagem("/nick " .. alvo) end)
+		if okEnv then mudou = true end
+	end
+	if cfg.personificar == true then
+		local av = (avatarSalvo ~= "") and avatarSalvo or avatarFicha
+		local okImp = pcall(function() chat:setImpersonation({mode = "custom", name = alvo, avatar = av}) end)
+		if okImp then mudou = true end
+	end
+	return mudou
+end
+
+local function coletarPersonagens(mesa)
+	local lista = {}
+	local eu = mesa.meuJogador
+	local meuLogin = eu ~= nil and string.lower(tostring(eu.login or "")) or ""
+	local ehMestre = eu ~= nil and eu.isMestre == true
+	local function visitar(item)
+		if item == nil then return end
+		if item.tipo == "personagem" then
+			local dono = string.lower(tostring(item.loginDono or ""))
+			if ehMestre or dono == "" or dono == meuLogin then
+				lista[#lista + 1] = {id = tonumber(item.codigoInterno) or 0, nome = limpar(item.nome or ("Ficha #" .. tostring(item.codigoInterno)))}
+			end
+		end
+		local ok, filhos = pcall(function() return item.filhos end)
+		if ok and type(filhos) == "table" then
+			for _, f in ipairs(filhos) do visitar(f) end
+		end
+	end
+	local okBib, bib = pcall(function() return mesa.biblioteca end)
+	if okBib and bib ~= nil then visitar(bib) end
+	table.sort(lista, function(a, b) return string.lower(a.nome) < string.lower(b.nome) end)
+	return lista
+end
+
+function autonick.abrir(mesa)
+	if mesa == nil then return end
+	local mesaId = tostring(mesa.codigoInterno or "")
+	local eu = mesa.meuJogador
+	local charAtual = eu ~= nil and (tonumber(eu.personagemPrincipal) or 0) or 0
+
+	local frm, fundo = UI.janela("frmFCPlusAutoNick", "Auto-Nick por personagem", 400, 400)
+	local cbAtivo = novo("checkBox", fundo, {align = "top", height = 24, text = "Ativar troca automática", checked = cfg.ativo ~= false, fontColor = "white"})
+	local cbNick = novo("checkBox", fundo, {align = "top", height = 24, text = "Mudar nick na sala (/nick)", checked = cfg.mudarNick ~= false, fontColor = "white"})
+	local cbPers = novo("checkBox", fundo, {align = "top", height = 24, text = "Personificar automaticamente no chat", checked = cfg.personificar == true, fontColor = "white"})
+	local cbNome = novo("checkBox", fundo, {align = "top", height = 24, text = "Usar nome da ficha se não houver nick salvo", checked = cfg.usarNomeFicha ~= false, fontColor = "white"})
+
+	cbAtivo:addEventListener("onChange", function() cfg.ativo = cbAtivo.checked == true end)
+	cbNick:addEventListener("onChange", function() cfg.mudarNick = cbNick.checked == true end)
+	cbPers:addEventListener("onChange", function() cfg.personificar = cbPers.checked == true end)
+	cbNome:addEventListener("onChange", function() cfg.usarNomeFicha = cbNome.checked == true end)
+
+	local infoAtual = novo("label", fundo, {align = "top", height = 26, fontSize = 11, fontColor = "#BBBBBB", margins = {top = 6}})
+	if charAtual > 0 then
+		local ok, item = pcall(function() return mesa:findBibliotecaItem(charAtual) end)
+		local nm = (ok and item ~= nil) and limpar(item.nome) or ("ID " .. charAtual)
+		infoAtual.text = "Personagem ativo agora: " .. nm .. " (ID " .. charAtual .. ")"
+	else
+		infoAtual.text = "Nenhum personagem ativo selecionado na mesa."
+	end
+
+	local personagens = coletarPersonagens(mesa)
+	local itens, valores = {}, {}
+	for _, p in ipairs(personagens) do
+		itens[#itens + 1] = p.nome .. " (#" .. p.id .. ")"
+		valores[#valores + 1] = tostring(p.id)
+	end
+	if #itens == 0 and charAtual > 0 then
+		itens[1], valores[1] = "Personagem ativo (#" .. charAtual .. ")", tostring(charAtual)
+	end
+
+	local lSel = novo("layout", fundo, {align = "top", height = 30, margins = {top = 4}})
+	novo("label", lSel, {align = "left", width = 95, text = "Ficha", fontColor = "white"})
+	local cbChar = novo("comboBox", lSel, {align = "client", items = itens, values = valores})
+
+	local lNick = novo("layout", fundo, {align = "top", height = 30, margins = {top = 4}})
+	novo("label", lNick, {align = "left", width = 95, text = "Nick salvo", fontColor = "white"})
+	local edtNick = novo("edit", lNick, {align = "client"})
+
+	local lAv = novo("layout", fundo, {align = "top", height = 30, margins = {top = 4}})
+	novo("label", lAv, {align = "left", width = 95, text = "Avatar (URL)", fontColor = "white"})
+	local edtAv = novo("edit", lAv, {align = "client"})
+
+	local status = novo("label", fundo, {align = "bottom", height = 22, fontSize = 11, fontColor = "#BBBBBB"})
+	local botoes = novo("layout", fundo, {align = "bottom", height = 34, margins = {top = 6}})
+	local btnRemover = novo("button", botoes, {align = "left", width = 110, text = "Remover"})
+	local btnAplicar = novo("button", botoes, {align = "left", width = 110, margins = {left = 6}, text = "Aplicar agora"})
+	local btnSalvar = novo("button", botoes, {align = "right", width = 120, text = "Salvar vínculo"})
+
+	local function carregarCampos()
+		local cid = tonumber(cbChar.value) or 0
+		if cid <= 0 then
+			edtNick.text, edtAv.text = "", ""
+			return
+		end
+		local nk, av = autonick.lerVinculo(mesaId, cid)
+		edtNick.text, edtAv.text = nk, av
+	end
+
+	if charAtual > 0 then
+		cbChar.value = tostring(charAtual)
+	elseif valores[1] ~= nil then
+		cbChar.value = valores[1]
+	end
+	carregarCampos()
+	cbChar:addEventListener("onChange", carregarCampos)
+
+	btnSalvar:addEventListener("onClick", function()
+		local cid = tonumber(cbChar.value) or 0
+		if cid <= 0 then
+			status.text = "Selecione uma ficha antes de salvar."
+			return
+		end
+		if autonick.salvarVinculo(mesaId, cid, edtNick.text, edtAv.text) then
+			status.text = "Vínculo salvo para a ficha #" .. cid .. "."
+		else
+			status.text = "Campos vazios: vínculo removido."
+		end
+	end)
+	btnRemover:addEventListener("onClick", function()
+		local cid = tonumber(cbChar.value) or 0
+		if cid <= 0 then return end
+		autonick.removerVinculo(mesaId, cid)
+		edtNick.text, edtAv.text = "", ""
+		status.text = "Vínculo removido."
+	end)
+	btnAplicar:addEventListener("onClick", function()
+		local ok = autonick.processarMesa(mesa, true)
+		status.text = ok and "Nick/personificação aplicados." or "Nada para alterar no personagem ativo."
+	end)
+
+	frm:endUpdate()
+	frm:show()
+end
+
+local function verificarTodas()
+	if cfg.ativo ~= false then
+		local ok, mesas = pcall(Firecast.getMesas)
+		if ok and type(mesas) == "table" then
+			for _, m in ipairs(mesas) do
+				pcall(autonick.processarMesa, m, false)
+			end
+		end
+	end
+	setTimeout(verificarTodas, 1500)
+end
+
+Firecast.Messaging.listen("MesaJoined", function(message)
+	if message.me and message.room ~= nil then
+		setTimeout(function() pcall(autonick.processarMesa, message.room, false) end, 1200)
+	end
+end)
+
+setTimeout(verificarTodas, 2500)
+
+return autonick

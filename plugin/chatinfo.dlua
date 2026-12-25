@@ -3,39 +3,130 @@ require("firecast.lua")
 -- O que o plugin precisa saber de cada mensagem: se e minha e de qual mesa/aba ela veio.
 local info = {}
 
+local function limpar(s)
+	return (tostring(s or ""):gsub("%[§[^%]]*%]", ""))
+end
+
+local function meuLogin()
+	local ok, u = pcall(Firecast.getCurrentUser)
+	if ok and u ~= nil then return string.lower(tostring(u.login or "")) end
+	return ""
+end
+
 -- nick sem os codigos de cor do Firecast, ex.: "[§K24]Zera[§K27]khiel" -> "Zerakhiel"
 function info.nick(jogador)
-	return (tostring(jogador.nick or jogador.login or ""):gsub("%[§[^%]]*%]", ""))
+	if type(jogador) == "string" then return limpar(jogador) end
+	if jogador == nil then return "" end
+	return limpar(jogador.nick or jogador.login or "")
 end
 assert(info.nick({nick = "[§K24]Zera[§K27]khiel"}) == "Zerakhiel")
 
 function info.souEu(message)
 	local autor = message.player
-	return autor ~= nil and tostring(autor.login or "") == tostring(Firecast.getCurrentUser().login or "")
+	local eu = meuLogin()
+	return autor ~= nil and eu ~= "" and string.lower(tostring(autor.login or "")) == eu
 end
 
 -- chave e nome da mesa; conversas fora de mesa ficam juntas
 function info.mesa(message)
 	local mesa = message.room
 	if mesa == nil then return "fora", "Fora de mesa" end
-	return tostring(mesa.codigoInterno), tostring(mesa.nome or "Mesa")
+	return tostring(mesa.codigoInterno), limpar(mesa.nome or "Mesa")
 end
 
--- chave e nome da aba (chat), estaveis entre sessoes
+local function nomeParticipante(p, room)
+	if type(p) == "table" then
+		local n = info.nick(p)
+		if n ~= "" then return n end
+		return tostring(p.login or "")
+	end
+	local s = tostring(p or "")
+	if room ~= nil and s ~= "" then
+		local ok, j = pcall(function() return room:findJogador(s) end)
+		if ok and j ~= nil then
+			local n = info.nick(j)
+			if n ~= "" then return n end
+		end
+	end
+	return limpar(s)
+end
+
+local function loginParticipante(p)
+	if type(p) == "table" then return string.lower(tostring(p.login or "")) end
+	return string.lower(tostring(p or ""))
+end
+
+local function outrosParticipantes(chat, room)
+	local eu = meuLogin()
+	local lista = {}
+	local ok, parts = pcall(function() return chat and chat.participants end)
+	if not ok or type(parts) ~= "table" then return lista end
+	for _, p in ipairs(parts) do
+		local lg = loginParticipante(p)
+		if lg == "" or lg ~= eu then
+			local nm = nomeParticipante(p, room)
+			if nm ~= "" then lista[#lista + 1] = {login = lg, nome = nm} end
+		end
+	end
+	return lista
+end
+
+-- chave, nome e ehGrupo da aba (chat), estaveis entre sessoes e unicos por conversa
 function info.aba(message)
 	local chat = message.chat
+	local room = message.room
 	local m = (chat ~= nil and chat.medium) or {}
-	local chave = table.concat({tostring(m.kind), tostring(m.user1), tostring(m.user2),
-		tostring(m.groupId), tostring(m.channelId)}, ":")
-	local nome
-	if message.pvtPlayer ~= nil then
-		nome = "Privado: " .. info.nick(message.pvtPlayer)
-	elseif m.kind == nil or m.kind == "room" or m.kind == "undefined" then
-		nome = "Chat principal"
-	else
-		nome = tostring(m.kind) .. " " .. tostring(m.groupId or m.channelId or m.user2 or "")
+	local kind = m.kind
+
+	if (kind == nil or kind == "room" or kind == "undefined") and message.pvtPlayer == nil and room ~= nil then
+		return "room", "Chat principal", false
 	end
-	return chave, nome
+
+	if message.pvtPlayer ~= nil or kind == "pvtOnRoom" then
+		local alvo = message.pvtPlayer or message.player
+		local lg = loginParticipante(alvo)
+		local nm = nomeParticipante(alvo, room)
+		if lg == "" then
+			local outros = outrosParticipantes(chat, room)
+			if outros[1] ~= nil then lg, nm = outros[1].login, outros[1].nome end
+		end
+		if nm == "" then nm = "Jogador" end
+		return "pvt:" .. (lg ~= "" and lg or string.lower(nm)), "Privado: " .. nm, false
+	end
+
+	if kind == "direct" or room == nil then
+		local alvo = nil
+		if message.player ~= nil and not info.souEu(message) then
+			alvo = message.player
+		else
+			local outros = outrosParticipantes(chat, room)
+			if outros[1] ~= nil then
+				return "direct:" .. (outros[1].login ~= "" and outros[1].login or string.lower(outros[1].nome)),
+					"Direto: " .. outros[1].nome, false
+			end
+		end
+		local lg = loginParticipante(alvo)
+		local nm = nomeParticipante(alvo, room)
+		if nm == "" then nm = "Contato" end
+		return "direct:" .. (lg ~= "" and lg or string.lower(nm)), "Direto: " .. nm, false
+	end
+
+	if kind == "groupPvtOnRoom" or kind == "group" or m.groupId ~= nil then
+		local gid = tostring(m.groupId or m.channelId or "")
+		local outros = outrosParticipantes(chat, room)
+		local nomes = {}
+		for i = 1, math.min(3, #outros) do nomes[#nomes + 1] = outros[i].nome end
+		local rotulo
+		if #nomes > 0 then
+			rotulo = "Grupo: " .. table.concat(nomes, ", ") .. (#outros > 3 and "..." or "")
+		else
+			rotulo = "Grupo #" .. gid:sub(-6)
+		end
+		return "group:" .. gid, rotulo, true
+	end
+
+	local cid = tostring(m.channelId or m.groupId or "")
+	return tostring(kind) .. ":" .. cid, tostring(kind) .. (cid ~= "" and (" " .. cid) or ""), false
 end
 
 return info

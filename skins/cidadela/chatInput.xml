@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<frame width="302" height="270"  >
+	<import file="../../consts.xml"/>
+	<borders left="0" top="0" bottom="0" right="0"/>
+	<draw>
+		<!-- gerado pelo Editor de Skins do Firecast Plus -->
+		<rectangle left="0" top="0" right="302" bottom="270" xradius="4" yradius="4" zOrder="-20">
+			<anchors left="true" top="true" bottom="true" right="true"/>
+			<fill color="$(short_content_bkg_color)" kind="solid"/>
+			<stroke color="#D4AF37" size="1" opacity="0.75"/>
+		</rectangle>
+	</draw>
+</frame>

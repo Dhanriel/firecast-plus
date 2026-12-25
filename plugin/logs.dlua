@@ -1,0 +1,130 @@
+require("firecast.lua")
+require("dialogs.lua")
+require("system.lua")
+local Utils = require("utils.lua")
+local UI = require("ui.dlua")
+local novo = UI.novo
+
+-- Busca e exportacao do historico de mensagens do chat (/log).
+local logs = {}
+
+local function limpar(s)
+	return (tostring(s or ""):gsub("%[§[^%]]*%]", ""))
+end
+
+local function normalizar(s)
+	return string.lower(Utils.removerAcentos(limpar(s)))
+end
+
+function logs.formatarRegistro(rec, semTalemark)
+	if type(rec) ~= "table" then return "" end
+	local msg = type(rec.msg) == "table" and rec.msg or {}
+	local ent = type(rec.entity) == "table" and rec.entity or {}
+	local autor = tostring(ent.nick or ent.name or ent.login or msg.author or "")
+	local conteudo = tostring(msg.content or msg.text or rec.content or "")
+	if msg.msgType == "dice" and msg.roll ~= nil then
+		conteudo = (conteudo ~= "" and (conteudo .. " — ") or "") .. tostring(msg.roll.resultado or msg.roll.asString or "")
+	end
+	if semTalemark ~= false then
+		autor = limpar(autor)
+		conteudo = limpar(conteudo)
+	end
+	local hora = ""
+	local ts = tonumber(rec.timestamp or msg.timestamp)
+	if ts ~= nil and ts > 0 then
+		if ts > 1e12 then ts = math.floor(ts / 1000) end
+		hora = "[" .. os.date("%H:%M", ts) .. "] "
+	end
+	if autor ~= "" then
+		return hora .. autor .. ": " .. conteudo
+	end
+	return hora .. conteudo
+end
+
+function logs.filtrar(recs, termo)
+	local alvo = normalizar(termo)
+	local out = {}
+	for _, r in ipairs(recs or {}) do
+		local linha = logs.formatarRegistro(r, true)
+		if linha ~= "" and (alvo == "" or string.find(normalizar(linha), alvo, 1, true) ~= nil) then
+			out[#out + 1] = linha
+		end
+	end
+	return out
+end
+
+function logs.abrir(mesa, chat)
+	chat = chat or (mesa ~= nil and (mesa.activeChat or mesa.chat)) or nil
+	local frm, fundo = UI.janela("frmFCPlusLogs", "Histórico e Exportação de Log", 500, 480)
+	local registros = {}
+
+	local topo = novo("layout", fundo, {align = "top", height = 30, margins = {top = 4}})
+	local btnBuscar = novo("button", topo, {align = "right", width = 80, text = "Filtrar"})
+	local edtBusca = novo("edit", topo, {align = "client", margins = {right = 6}})
+
+	local rodape = novo("layout", fundo, {align = "bottom", height = 34, margins = {top = 6}})
+	local btnMais = novo("button", rodape, {align = "left", width = 120, text = "Carregar mais"})
+	local btnCopiar = novo("button", rodape, {align = "right", width = 110, text = "Copiar"})
+	local btnSalvar = novo("button", rodape, {align = "right", width = 110, margins = {right = 6}, text = "Salvar .md"})
+
+	local status = novo("label", fundo, {align = "bottom", height = 20, fontSize = 11, fontColor = "#BBBBBB"})
+	local area = novo("textEditor", fundo, {align = "client", margins = {top = 6}, readOnly = true})
+
+	local function atualizar()
+		local linhas = logs.filtrar(registros, edtBusca.text)
+		area.text = table.concat(linhas, "\n")
+		status.text = #linhas .. " linha(s) exibida(s) de " .. #registros .. " registro(s)."
+	end
+
+	local function lerLocais()
+		if chat == nil then return end
+		local ok, lidos = pcall(function() return chat:readLogRecs() end)
+		if ok and type(lidos) == "table" then
+			registros = lidos
+		end
+		atualizar()
+	end
+
+	btnBuscar:addEventListener("onClick", atualizar)
+	edtBusca:addEventListener("onChange", atualizar)
+	btnMais:addEventListener("onClick", function()
+		if chat == nil then return end
+		status.text = "Buscando mensagens no servidor..."
+		local ok, prom = pcall(function() return chat:asyncQueryLogRecs({count = 100}) end)
+		if ok and prom ~= nil and type(prom.thenDo) == "function" then
+			prom:thenDo(function(novos)
+				if type(novos) == "table" then registros = novos end
+				atualizar()
+			end, function(err)
+				status.text = "Erro ao carregar histórico: " .. tostring(err)
+			end)
+		else
+			status.text = "Histórico remoto não disponível neste chat."
+		end
+	end)
+	btnCopiar:addEventListener("onClick", function()
+		pcall(System.setClipboardText, area.text)
+		status.text = "Log copiado para a área de transferência."
+	end)
+	btnSalvar:addEventListener("onClick", function()
+		local nomeMesa = mesa ~= nil and limpar(mesa.nome or "mesa"):gsub("[^%w_%- ]", "") or "chat"
+		local md = "# Log — " .. nomeMesa .. "\n\n" .. area.text .. "\n"
+		local ok, err = pcall(function()
+			local st = Utils.newMemoryStream()
+			local buf = {}
+			local n = Utils.binaryEncode(buf, "utf8", md)
+			st:write(buf, n)
+			st.position = 0
+			Dialogs.saveFile("Salvar log do chat", st, nomeMesa .. ".md", "text/markdown",
+				function() status.text = "Log salvo em Markdown." end,
+				function() status.text = "Exportação cancelada." end)
+		end)
+		if not ok then status.text = "Erro ao salvar: " .. tostring(err) end
+	end)
+
+	lerLocais()
+	frm:endUpdate()
+	frm:show()
+end
+
+return logs

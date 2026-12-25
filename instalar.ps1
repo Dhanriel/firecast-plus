@@ -21,12 +21,23 @@ foreach ($e in $z.Entries) { if ($e.Name) { $arq[$e.FullName] = Ler $e } }
 $z.Dispose()
 
 $r = [IO.Compression.ZipFile]::OpenRead($res)
-$arq['sons/highlight.mp3'] = Ler $r.GetEntry('sons/highlight.mp3')
-$au = New-Object IO.Compression.ZipArchive -ArgumentList (New-Object IO.MemoryStream -ArgumentList (, (Ler $r.GetEntry('complementosPadroes/AutoUpdater.rpk'))))
-foreach ($e in $au.Entries) {
-    if ($e.Name -and ($e.FullName.StartsWith('sdk/') -or $e.FullName -eq '_rdkCompiledLang.cln')) { $arq[$e.FullName] = Ler $e }
+try {
+    $som = $r.GetEntry('sons/highlight.mp3')
+    if (-not $som) { throw "Som de mencao (sons/highlight.mp3) nao encontrado em $res." }
+    $arq['sons/highlight.mp3'] = Ler $som
+    $auEntry = $r.GetEntry('complementosPadroes/AutoUpdater.rpk')
+    if (-not $auEntry) { throw "AutoUpdater.rpk nao encontrado em $res (SDK Lua indisponivel)." }
+    $au = New-Object IO.Compression.ZipArchive -ArgumentList (New-Object IO.MemoryStream -ArgumentList (, (Ler $auEntry)))
+    try {
+        foreach ($e in $au.Entries) {
+            if ($e.Name -and ($e.FullName.StartsWith('sdk/') -or $e.FullName -eq '_rdkCompiledLang.cln')) { $arq[$e.FullName] = Ler $e }
+        }
+    } finally {
+        $au.Dispose()
+    }
+} finally {
+    $r.Dispose()
 }
-$au.Dispose(); $r.Dispose()
 
 # module.xml ganha data, sha1 de todos os arquivos (em ordem de nome, como o sorted() do Python) e um id unico
 $nomes = [string[]]@($arq.Keys)

@@ -10,44 +10,31 @@ local abertas = {}
 local nestaSessao = {}
 local agendarSalas
 
-local function habilitado()
-	if not VHD.fileExists("retomar.ativo") then return true end
-	local f = VHD.openFile("retomar.ativo", "r")
-	if f == nil then return false end
-	local bytes = {}
-	local n = f:read(bytes, f.size) or 0
-	f:close()
-	local chars = {}
-	for i = 1, n do chars[i] = string.char(bytes[i]) end
-	return table.concat(chars) == "1"
-end
-
-local function abrirControle()
-	local frm, fundo = UI.janela("frmFCPlusRetomar", "Retomada de mesas", 350, 150)
-	local cb = UI.novo("checkBox", fundo, {align = "top", height = 32, text = "Reabrir mesas salvas automaticamente", checked = habilitado(), fontColor = "white"})
-	UI.novo("label", fundo, {align = "top", height = 48, wordWrap = true, fontSize = 11, fontColor = "#BBBBBB",
-		text = "O Firecast abre as salas salvas. A entrada na mesa e senhas continuam manuais."})
-	local status = UI.novo("label", fundo, {align = "bottom", height = 20, fontSize = 11, fontColor = "#BBBBBB"})
-	local confirmar = UI.novo("button", fundo, {align = "bottom", height = 30, text = "Confirmar escolha"})
-	confirmar:addEventListener("onClick", function()
-		if not UI.escrever("retomar.ativo", cb.checked and "1" or "0") then
-			status.text = "Não foi possível salvar a preferência."
+-- migracao unica do arquivo retomar.ativo (VHD) para cfg.ativo (NDB)
+local function migrarAtivoLegado()
+	if cfg.ativo ~= nil then return end
+	if VHD.fileExists("retomar.ativo") then
+		local ok, val = pcall(function()
+			local f = VHD.openFile("retomar.ativo", "r")
+			if f == nil then return nil end
+			local bytes = {}
+			local n = f:read(bytes, f.size) or 0
+			f:close()
+			local chars = {}
+			for i = 1, n do chars[i] = string.char(bytes[i]) end
+			return table.concat(chars) == "1"
+		end)
+		if ok and val ~= nil then
+			cfg.ativo = val
+			pcall(VHD.deleteFile, "retomar.ativo")
 			return
 		end
-		cfg.controleEscolhido = true
-		frm:close()
-		agendarSalas()
-	end)
-	frm:endUpdate()
-	frm:show()
+	end
+	cfg.ativo = true
 end
 
-local function mostrarAcesso()
-	local frm, fundo = UI.janela("frmFCPlusRetomarAcesso", "Firecast Plus", 190, 74)
-	local abrir = UI.novo("button", fundo, {align = "client", text = "Retomada de mesas"})
-	abrir:addEventListener("onClick", abrirControle)
-	frm:endUpdate()
-	frm:show()
+local function habilitado()
+	return cfg.ativo ~= false
 end
 
 local function dados(mesa)
@@ -55,29 +42,35 @@ local function dados(mesa)
 	local uri = tostring(mesa.firecastURI or "")
 	local id = uri:match("^https://vtt%.firecast%.app/artifacts/rooms/(%d+)$")
 	if id == nil then return nil end
-	return id, uri
+	local nome = tostring(mesa.nome or ""):gsub("%[§[^%]]*%]", ""):gsub("[\t\r\n]+", " ")
+	return id, uri, nome
 end
 
 local function carregar()
 	local salas = {}
 	for linha in tostring(cfg.dados or ""):gmatch("[^\r\n]+") do
-		local id, uri = linha:match("^(%d+)\t([^\t]+)")
-		if id ~= nil and dados({firecastURI = uri}) == id then salas[id] = {uri = uri} end
+		local id, uri, nome = linha:match("^(%d+)\t([^\t]+)\t?(.*)$")
+		if id ~= nil and dados({firecastURI = uri}) == id then
+			salas[id] = {uri = uri, nome = (nome ~= "" and nome or ("Sala " .. id))}
+		end
 	end
 	return salas
 end
 
 local function salvar(salas)
 	local linhas = {}
-	for id, sala in pairs(salas) do linhas[#linhas + 1] = id .. "\t" .. sala.uri end
+	for id, sala in pairs(salas) do
+		local nome = tostring(sala.nome or ("Sala " .. id)):gsub("[\t\r\n]+", " ")
+		linhas[#linhas + 1] = id .. "\t" .. sala.uri .. "\t" .. nome
+	end
 	table.sort(linhas)
 	cfg.dados = table.concat(linhas, "\n")
 end
 
 local function lembrar(mesa)
-	local id, uri = dados(mesa)
+	local id, uri, nome = dados(mesa)
 	if id == nil then return end
-	abertas[id], nestaSessao[id] = {uri = uri}, true
+	abertas[id], nestaSessao[id] = {uri = uri, nome = (nome ~= "" and nome or ("Sala " .. id))}, true
 	salvar(abertas)
 end
 
@@ -88,6 +81,79 @@ local function esquecer(mesa)
 	salvar(abertas)
 end
 
+local function idsOrdenados()
+	local ids = {}
+	for id in pairs(abertas) do ids[#ids + 1] = id end
+	table.sort(ids)
+	return ids
+end
+
+local function abrirControle()
+	local frm, fundo = UI.janela("frmFCPlusRetomar", "Retomada de mesas", 380, 320)
+	local cb = UI.novo("checkBox", fundo, {align = "top", height = 30, text = "Reabrir mesas salvas automaticamente", checked = habilitado(), fontColor = "white"})
+	UI.novo("label", fundo, {align = "top", height = 36, wordWrap = true, fontSize = 11, fontColor = "#BBBBBB",
+		text = "O Firecast abre as salas salvas. A entrada na mesa e senhas continuam manuais."})
+
+	local status = UI.novo("label", fundo, {align = "bottom", height = 20, fontSize = 11, fontColor = "#BBBBBB"})
+	local botoes = UI.novo("layout", fundo, {align = "bottom", height = 32, margins = {top = 6}})
+	local btnReabrir = UI.novo("button", botoes, {align = "left", width = 120, text = "Reabrir agora"})
+	local btnSalvar = UI.novo("button", botoes, {align = "right", width = 140, text = "Confirmar escolha"})
+
+	local lista = UI.novo("scrollBox", fundo, {align = "client", margins = {top = 6}})
+	local linhasUI = {}
+
+	local function redesenhar()
+		for _, c in ipairs(linhasUI) do pcall(function() c:destroy() end) end
+		linhasUI = {}
+		local ids = idsOrdenados()
+		if #ids == 0 then
+			local vazio = UI.novo("label", lista, {align = "top", height = 24, text = "Nenhuma mesa salva no momento.", fontColor = "#BBBBBB"})
+			linhasUI[#linhasUI + 1] = vazio
+			return
+		end
+		for _, id in ipairs(ids) do
+			local sala = abertas[id]
+			local l = UI.novo("layout", lista, {align = "top", height = 26, margins = {bottom = 2}})
+			local btnX = UI.novo("button", l, {align = "right", width = 26, text = "×"})
+			UI.novo("label", l, {align = "client", text = sala.nome, fontColor = "white"})
+			btnX:addEventListener("onClick", function()
+				abertas[id] = nil
+				salvar(abertas)
+				setTimeout(redesenhar, 1)
+			end)
+			linhasUI[#linhasUI + 1] = l
+		end
+	end
+
+	btnReabrir:addEventListener("onClick", function()
+		local ids = idsOrdenados()
+		if #ids == 0 then
+			status.text = "Nenhuma mesa salva para abrir."
+			return
+		end
+		for i, id in ipairs(ids) do
+			local uri = abertas[id].uri
+			setTimeout(function()
+				pcall(GUI.asyncOpenFirecastURI, uri, {newTab = true, autoFocus = i == 1})
+			end, (i - 1) * 1000)
+		end
+		status.text = "Abrindo " .. #ids .. " mesa(s)..."
+	end)
+
+	btnSalvar:addEventListener("onClick", function()
+		cfg.ativo = cb.checked == true
+		cfg.controleEscolhido = true
+		frm:close()
+		agendarSalas()
+	end)
+
+	redesenhar()
+	frm:endUpdate()
+	frm:show()
+end
+
+retomar.abrir = abrirControle
+
 Firecast.Messaging.listen("MesaJoined", function(message)
 	if message.me then lembrar(message.room) end
 end)
@@ -96,14 +162,15 @@ Firecast.Messaging.listen("MesaParted", function(message)
 	if message.me then esquecer(message.room) end
 end)
 
+migrarAtivoLegado()
 abertas = carregar()
+
 local salasAgendadas = false
 agendarSalas = function()
 	if salasAgendadas or cfg.controleEscolhido ~= true or not habilitado() then return end
+	local ids = idsOrdenados()
+	if #ids == 0 then return end
 	salasAgendadas = true
-	local ids = {}
-	for id in pairs(abertas) do ids[#ids + 1] = id end
-	table.sort(ids)
 	for i, id in ipairs(ids) do
 		setTimeout(function()
 			if abertas[id] ~= nil and not nestaSessao[id] and habilitado() then
@@ -114,8 +181,11 @@ agendarSalas = function()
 end
 
 setTimeout(function()
-	mostrarAcesso()
-	if cfg.controleEscolhido ~= true then abrirControle() else agendarSalas() end
+	if cfg.controleEscolhido ~= true then
+		if next(abertas) ~= nil then abrirControle() end
+	else
+		agendarSalas()
+	end
 end, 1000)
 
 return retomar

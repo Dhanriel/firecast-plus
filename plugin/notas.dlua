@@ -1,0 +1,42 @@
+require("firecast.lua")
+require("ndb.lua")
+require("system.lua")
+local UI = require("ui.dlua")
+local novo = UI.novo
+
+-- Bloco de notas rapido salvo por mesa no NDB (/notas).
+local notas = {}
+
+local cfg = NDB.load("notas.xml")
+
+function notas.abrir(mesa)
+	if mesa == nil then return end
+	local k = "t_" .. tostring(mesa.codigoInterno or "fora")
+	local nomeMesa = tostring(mesa.nome or "Mesa"):gsub("%[§[^%]]*%]", "")
+	local frm, fundo = UI.janela("frmFCPlusNotas", "Notas — " .. nomeMesa, 420, 440)
+
+	local status = novo("label", fundo, {align = "bottom", height = 20, fontSize = 11, fontColor = "#BBBBBB", text = "Salvo automaticamente nesta mesa."})
+	local botoes = novo("layout", fundo, {align = "bottom", height = 34, margins = {top = 6}})
+	local btnLimpar = novo("button", botoes, {align = "left", width = 110, text = "Limpar"})
+	local btnCopiar = novo("button", botoes, {align = "right", width = 130, text = "Copiar tudo"})
+
+	local edt = novo("textEditor", fundo, {align = "client", margins = {top = 6}, text = tostring(cfg[k] or "")})
+	edt:addEventListener("onChange", function()
+		cfg[k] = edt.text
+		status.text = "Alterações salvas."
+	end)
+	btnCopiar:addEventListener("onClick", function()
+		pcall(System.setClipboardText, edt.text)
+		status.text = "Notas copiadas."
+	end)
+	btnLimpar:addEventListener("onClick", function()
+		edt.text = ""
+		cfg[k] = ""
+		status.text = "Notas limpas."
+	end)
+
+	frm:endUpdate()
+	frm:show()
+end
+
+return notas

@@ -44,24 +44,33 @@ Regras do projeto:
   `montar()` gera uma skin no mesmo formato da Cyberpunk. Secundária e realce viram chaves da paleta em
   `cores_extras`. O fundo do chat ganha um véu da cor de fundo (`opacity` = 1 - força). O Tk não mostra JPG, então
   a prévia só desenha imagem PNG. A tela de login só aceita JPG porque as entradas se chamam `bkgN.jpg`.
-- **NERV / expansão do editor (13/11/2026):** `painel` e `forca_painel` geram um frame para
-  `panelStyleFrame.xml`; são opcionais e skins antigas mantêm o comportamento. O editor tem rolagem para as opções.
-  `montar` salva caminhos de imagem relativos a `skins/`; `carregar` resolve ao abrir e migra caminhos absolutos
-  antigos procurando o nome da imagem na pasta da skin. O preset NERV abre a skin completa, incluindo as imagens.
-  `test_skins.py` cobre a mudança de PC e a aplicação numa cópia do resource.zip. A textura dos painéis ainda precisa
-  de verificação visual dentro do Firecast. Login gerado por IA, chat/painéis pelo `gerar_nerv.py`.
+- **v1.4.0 (25/12/2026):** novos módulos `/autonick` (`autonick.dlua` observa `personagemPrincipal`),
+  `/npc` (`npc.dlua`), `/modelos` (`modelos.dlua`), `/log` (`logs.dlua`), `/notas` (`notas.dlua`), `/som` (`som.dlua`),
+  condições com contagem regressiva no `/turno` (`turno.dlua`), **5 estilos de aura** em `aura.dlua`/`gerar_aura.py`
+  (`luz`, `chamas`, `sombrio`, `sagrado`, `relampago`), marcadores de condição e templates AoE em `mapa.dlua` (Scene 3),
+  e skins completas `Cidadela`, `Taverna`, `Abismo` e `Terminal` + 9 presets extras de cor no Editor.
+- **Cidadela (MMORPG) e recursos avançados do editor (25/12/2026):** `editor_skins.py` agora suporta
+  `estilo_borda` (`linha`, `moldura`, `dupla`, `nenhuma`), `estilo_botao` (`padrao`, `borda`, `metalico`),
+  `arredondamento` (`0..10`), `posicao_marca` (`centro`, `canto_inf_dir`, `topo`), prévia **Mesa / Tela de Login**,
+  indicador de contraste WCAG (`contraste_wcag`) e `exportar_zip`/`importar_zip` com validação contra path traversal.
+  Quando o estilo sai do padrão (`linha` / `padrao` / `2`), `montar` também gera `chatInputPanelStyle.xml`,
+  `topToolbarStyleFrame.xml` e `actionButton*.xml` (apagando os precompilados). A skin `Cidadela` (`gerar_cidadela.py`)
+  está em `skins/cidadela.json` e nos presets de `cores.dlua`.
 - O texto dos botões usa a mesma cor do texto geral (a troca é por valor), então o destaque tem de ser escuro o
   bastante para texto claro. Por isso, na Cyberpunk, o destaque é o vermelho, e o amarelo fica nos detalhes.
 - O Firecast trava o `resource.zip` enquanto roda, e o tema só é lido na abertura. **Não existe troca de cores ao vivo nem por mesa.**
 
-## Fluxo plugin -> ajudante
-O plugin não reinicia o Firecast nem chama APIs do Windows, então escreve arquivos na pasta `_vhd`, e o ajudante (`iniciar`) lê a cada 0,3 s:
-- `pedido.json` (janela /cores): o ajudante fecha o Firecast, aplica ou restaura a skin e abre o Firecast de novo.
-- `piscar.txt` (função piscar): o ajudante chama `FlashWindowEx` na janela do Firecast quando ela não está em foco. A janela Delphi tem dono e `WS_EX_APPWINDOW`.
-- Se o pedido continuar lá depois de 4 s, a janela avisa que o ajudante está fechado.
-- Os erros do ajudante vão para `fcplus.log`, porque ele roda com pythonw, sem console.
+## Fluxo plugin -> ajudante (HTTP local)
+O plugin conversa com o ajudante (`fcplus.py iniciar`) por HTTP local em `http://127.0.0.1:47821` (substituindo o antigo
+polling de `pedido.json` / `piscar.txt`):
+- `GET /status`: confirma se o ajudante está aberto e devolve a versão e a lista de skins de `skins/*.json` para `/cores`.
+- `POST /piscar`: chama `FlashWindowEx` na janela do Firecast quando ela não está em foco (janela Delphi com dono e `WS_EX_APPWINDOW`).
+- `POST /skin`: valida a skin antes de fechar o Firecast (tenta fechar normalmente antes de `/F`), aplica/restaura e reabre o Firecast.
+- Segurança contra CSRF: recusa requisições com cabeçalho `Origin`, exige `Host` em `127.0.0.1`/`localhost` e `X-Firecast-Plus: 1` em `POST`.
+- A retomada de salas (`/retomar`) usa `cfg.ativo` no NDB (`retomar.xml`) e não abre mais janela flutuante permanente ao iniciar.
+- Os erros do ajudante vão para `fcplus.log` (rotacionado ao passar de 200 KB), e `subprocess.run` usa `CREATE_NO_WINDOW`.
 - O ajudante fica aberto por dias. Depois de mudar o `fcplus.py`, feche o `pythonw` antigo e abra de novo (o
-  `instalar.bat` fecha), senão ele segue com o código velho e ignora o que é novo no pedido.
+  `instalar.bat` fecha), senão ele segue com o código velho.
 
 ## Logs
 Os erros de plugin ficam em `%LOCALAPPDATA%\Firecast\LogErrors\Firecast-debugLog.txt`. Procure por `ELuaAtPanic` ou `momotoro`. Os ícones carregados aparecem como `plugin://momotoro.firecast.plus/...`, o que prova que o plugin carregou.
